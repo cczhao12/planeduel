@@ -87,12 +87,16 @@ pack: build fnpack ## 打包成两个 fnOS 安装包（x86 / arm 各一个）
 		sed -i "s/^platform[[:space:]]*=.*/platform              = $$_plat/" "$$_stage"/manifest; \
 		chmod +x "$$_stage"/cmd/* "$$_stage"/app/$(APP)/$(APP)-server-$$_suffix; \
 		( cd "$$_stage" && "$(FNPACK)" build ); \
-		_out=dist/$(APP)_$$_plat_v$(VERSION).fpk; \
+		_out=dist/$(APP)_$${_plat}_v$(VERSION).fpk; \
 		mv "$$_stage"/*.fpk "$$_out"; \
 		( cd dist && (sha256sum "$$(basename "$$_out")" > "$$(basename "$$_out").sha256" 2>/dev/null || \
 			shasum -a 256 "$$(basename "$$_out")" > "$$(basename "$$_out").sha256" 2>/dev/null || true) ); \
 	done
 	@ls -lh dist/*.fpk dist/*.sha256
+	@# 兜底：两个包缺一个就失败，别静默出一个
+	@set -e; for _p in x86 arm; do _f="dist/$(APP)_$${_p}_v$(VERSION).fpk"; \
+		if [ ! -f "$$_f" ]; then echo "ERROR: 缺少安装包 $$_f" >&2; exit 1; fi; \
+	done; echo ">> 两个架构的安装包都齐了"
 	@echo ">> x86 包给 AMD / Intel 机型，arm 包给 ARM64 机型"
 
 all: test pack ## 测试 + 打包
