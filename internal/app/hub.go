@@ -790,6 +790,27 @@ func planeViews(ps []game.Placement, alive []bool) []planeView {
 	return out
 }
 
+// boardPlaneViews 直接从权威棋盘导出每架飞机的格子与机头（结束后亮牌用）。
+// 不依赖 placed[]，即使布阵是服务端超时补的随机阵也能正确还原。
+func boardPlaneViews(b *game.Board) []planeView {
+	if b == nil {
+		return nil
+	}
+	out := make([]planeView, 0, b.Count())
+	for i := 0; i < b.Count(); i++ {
+		p := b.Plane(i)
+		if p == nil {
+			continue
+		}
+		pv := planeView{Alive: !p.Dead(), Head: p.Head.Name(), Cells: make([]string, 0, len(p.Cells))}
+		for _, c := range p.Cells {
+			pv.Cells = append(pv.Cells, c.Name())
+		}
+		out = append(out, pv)
+	}
+	return out
+}
+
 func (h *Hub) startMatch(r *Room) {
 	r.mu.Lock()
 	if r.clients[0] == nil || r.clients[1] == nil {
@@ -870,6 +891,9 @@ type roomView struct {
 	MyReady         bool             `json:"my_ready"`                    // 自己是否已按「开始」（锁定）
 	OppReady        bool             `json:"opp_ready"`                   // 对手是否已按「开始」
 	PlaceDeadlineMS int64            `json:"place_deadline_ms,omitempty"` // 布阵倒计时
+
+	// 亮牌：只有对局结束后才有值，对局中永远为空（不能提前泄露布阵）
+	OppPlanes []planeView `json:"opp_planes,omitempty"`
 }
 
 func (h *Hub) sendRoom(r *Room, c *Client) {
@@ -932,6 +956,11 @@ func (h *Hub) sendRoom(r *Room, c *Client) {
 		if n := len(moves); n > 0 {
 			mk := mark{Cell: moves[n-1].Cell.Name(), FB: moves[n-1].FB.String(), By: moves[n-1].By}
 			v.LastShot = &mk
+		}
+		// 对局结束（打赢 / 超时 / 掉线 / 对手退出）就亮牌：把对手的真实布阵发给本人。
+		// 只在 state=done 时填充，对局中的任何一帧都不带这个字段。
+		if r.state == "done" {
+			v.OppPlanes = boardPlaneViews(r.m.Board(1 - me))
 		}
 	}
 	r.mu.Unlock()

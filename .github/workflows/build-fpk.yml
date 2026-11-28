@@ -4,10 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（留空则用 manifest 中的版本号）"
+        description: "版本号（留空则自动：tag 用 tag 号，推 main 用 x.y.<构建号>）"
         required: false
         default: ""
         type: string
+      release:
+        description: "同时更新「自动构建」Release"
+        required: false
+        default: true
+        type: boolean
   push:
     branches: [main]
     tags: ["v*"]
@@ -58,6 +63,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # 版本号规则：
+      #   tag v1.2.3   → 1.2.3（正式发布）
+      #   手动填了版本  → 用填的
+      #   推 main      → 0.11.<构建号>，每次都比上一次大，fnOS 才会认成升级
       - name: 确定版本号
         id: ver
         shell: bash
@@ -65,20 +74,33 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          MANIFEST=dist/pkg/planeduel/manifest
+          BASE="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' "$MANIFEST" | tr -d ' ')"
           V="${INPUT_VERSION}"
+
           if [ -z "${V}" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
           fi
           if [ -z "${V}" ]; then
-            V="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' dist/pkg/planeduel/manifest | tr -d ' ')"
+            MAJOR="${BASE%%.*}"
+            REST="${BASE#*.}"
+            MINOR="${REST%%.*}"
+            PATCH="${REST#*.}"
+            V="${MAJOR}.${MINOR}.${GITHUB_RUN_NUMBER}"
+            # 构建号可能比分发版的补丁号小，取两者中较大的下一个，避免版本“回退”
+            if [ "${V##*.}" -le "${PATCH}" ]; then
+              V="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
           fi
+
           if [[ ! "${V}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::版本号必须是 x.y.z 三段数字，当前为 ${V}"
             exit 1
           fi
-          sed -i "s/^version[[:space:]]*=.*/version               = ${V}/" dist/pkg/planeduel/manifest
+          sed -i "s/^version[[:space:]]*=.*/version               = ${V}/" "$MANIFEST"
           echo "version=${V}" >>"${GITHUB_OUTPUT}"
-          grep '^version' dist/pkg/planeduel/manifest
+          echo ">> fpk 版本 ${V}（manifest 原值 ${BASE}）"
+          grep '^version' "$MANIFEST"
 
       - name: 行尾归一（保证 cmd 脚本在 Linux 下可执行）
         shell: bash
@@ -95,12 +117,13 @@ jobs:
       - name: 上传安装包
         uses: actions/upload-artifact@v4
         with:
-          name: fnos-planeduel-fpk
+          name: fnos-planeduel-v${{ steps.ver.outputs.version }}
           path: |
             dist/*.fpk
             dist/*.sha256
-          retention-days: 14
+          retention-days: 30
 
+      # 打 tag：正式发布到对应的 Release
       - name: 打 tag 时发布 Release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -114,5 +137,59 @@ jobs:
           else
             gh release create "${TAG}" dist/*.fpk dist/*.sha256 \
               --title "纸上打飞机 ${TAG}" \
-              --notes "飞牛 fnOS 安装包（x86_64）。App Center → 手动安装，选择本 fpk 即可。"
+              --notes "飞牛 fnOS 安装包（x86_64 + aarch64 合包）。App Center → 手动安装，选择本 fpk 即可。"
           fi
+
+      # 推 main：更新同一个「自动构建」Release，下载链接固定，收藏一次就够了
+      - name: 更新「自动构建」Release
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.release)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="latest-build"
+          TITLE="自动构建 · v${V}"
+          FPK="$(basename dist/*.fpk)"
+          NOTES="$(mktemp)"
+          cat >"${NOTES}" <<EOF
+          ## 纸上打飞机 · 自动构建 v${V}
+
+          源码：\`${GITHUB_SHA:0:7}\`（${GITHUB_REF_NAME}）
+
+          飞牛 fnOS 安装：下载下面的 \`.fpk\`，在 **App Center → 手动安装** 里选择该文件。
+          安装包内含 \`x86_64\` 与 \`aarch64\` 两个二进制，安装时按机型自动选用。
+
+          | 文件 | 说明 |
+          | --- | --- |
+          | \`${FPK}\` | 飞牛安装包 |
+          | \`${FPK}.sha256\` | 校验值 |
+          EOF
+
+          # 版本号每次都在变，先清掉旧资产，避免 Release 里堆一堆历史包
+          gh release view "${TAG}" >/dev/null 2>&1 || gh release create "${TAG}" \
+            --prerelease --title "${TITLE}" --notes-file "${NOTES}"
+          while IFS= read -r name; do
+            if [ -n "${name}" ]; then
+              gh release delete-asset "${TAG}" "${name}" -y >/dev/null 2>&1 || true
+            fi
+          done < <(gh release view "${TAG}" --json assets -q '.assets[].name' 2>/dev/null || true)
+
+          gh release upload "${TAG}" dist/*.fpk dist/*.sha256 --clobber
+          gh release edit "${TAG}" --title "${TITLE}" --notes-file "${NOTES}" --prerelease
+          rm -f "${NOTES}"
+          echo ">> 下载页：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+
+      - name: 构建摘要
+        shell: bash
+        run: |
+          {
+            echo "### 纸上打飞机 v${{ steps.ver.outputs.version }}"
+            echo
+            echo '```'
+            ls -lh dist/*.fpk dist/*.sha256
+            echo '```'
+            echo
+            cat dist/*.sha256
+          } >>"${GITHUB_STEP_SUMMARY}"

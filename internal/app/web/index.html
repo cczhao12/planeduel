@@ -43,13 +43,36 @@
     </div>
 
     <div class="sheet-head">
-      <div class="grid-title" id="title-mine">布 阵 图<span>我方的三架飞机</span></div>
-      <div class="grid-title" id="title-enemy">敌 情 图<span>记录我打出的结果</span></div>
+      <div class="grid-title">
+        <b class="gt-text" id="title-mine">布 阵 图</b>
+        <span class="gt-sub">我方的三架飞机</span>
+      </div>
+      <div class="grid-title">
+        <b class="gt-text" id="title-enemy">敌 情 图</b>
+        <div class="ink-tools" id="ink-tools" hidden>
+          <button id="ink-toggle" class="ink-btn" type="button" title="划线标记（快捷键 P），划完再点一次退出" aria-pressed="false">
+            <i class="ink-ico">✏</i><span id="ink-toggle-txt">划线</span>
+          </button>
+          <span class="ink-colors" role="group" aria-label="画笔颜色">
+            <button class="ink-sw on" type="button" data-color="red" title="红笔" aria-label="红笔"></button>
+            <button class="ink-sw" type="button" data-color="amber" title="黄笔" aria-label="黄笔"></button>
+            <button class="ink-sw" type="button" data-color="blue" title="蓝笔" aria-label="蓝笔"></button>
+          </span>
+          <button id="ink-undo" class="ink-btn" type="button" title="撤销上一笔（清除也能撤销）" disabled>撤销</button>
+          <button id="ink-clear" class="ink-btn" type="button" title="清除全部划线" disabled>清除</button>
+        </div>
+      </div>
     </div>
 
     <div class="sheets">
       <div class="grid-wrap"><div class="board" id="board-mine"></div></div>
-      <div class="grid-wrap"><div class="board" id="board-enemy"></div></div>
+      <div class="grid-col">
+        <div class="board-layer">
+          <div class="board" id="board-enemy"></div>
+          <canvas class="ink" id="ink-enemy" aria-hidden="true"></canvas>
+        </div>
+        <p class="ink-hint" id="ink-hint" hidden></p>
+      </div>
     </div>
 
     <div class="legend">

@@ -292,14 +292,14 @@ function render() {
   else renderSolo();
 
   renderPlayers();
+  inkSyncChrome();
 }
 
 function setTitles(mine, enemy) {
   const a = $('title-mine');
   const b = $('title-enemy');
-  if (!a || !b) return;
-  a.innerHTML = mine + '<span>左</span>';
-  b.innerHTML = enemy + '<span>右</span>';
+  if (a) a.textContent = mine;
+  if (b) b.textContent = enemy;
 }
 
 function resetTitles() {
@@ -308,6 +308,9 @@ function resetTitles() {
 
 // 观战：只能看到已经打出来的格子；房主结束后才亮出双方布阵
 function renderSpectate(s) {
+  inkSetContext(''); // 观战不给划线，棋盘是双方的，不掺自己的推演
+  $('board-enemy').classList.remove('revealed');
+  if (ink.canvas) ink.canvas.classList.remove('faded');
   const shots = s.shots || [];
   const marksP0 = new Map(shots.filter((m) => m.by === 1).map((m) => [m.cell, m.fb]));
   const marksP1 = new Map(shots.filter((m) => m.by === 0).map((m) => [m.cell, m.fb]));
@@ -341,24 +344,36 @@ function renderSpectate(s) {
 }
 
 function renderDuel(r) {
+  inkSetContext(inkKeyOf('room', r.id));
   if (r.state === 'placing') {
     renderPlacing(r);
     return;
   }
   $('placing-bar').hidden = true;
-  const planes = (r.my_planes || []).map((p) => ({
-    cells: p.cells || [], head: p.head, alive: p.alive !== false,
-  }));
-  const mine = new Set(r.my_cells || []);
+  const planes = (r.my_planes || []).map(asPlane);
   const myMarks = new Map((r.my_marks || []).map((m) => [m.cell, m.fb]));
   const enemyMarks = new Map((r.enemy_marks || []).map((m) => [m.cell, m.fb]));
   const live = r.state === 'playing' && r.turn === r.me;
 
+  // 结束后亮牌：把对手真实的飞机排列画到敌情图上，我打出的命中/击落仍然压在上面
+  const over = r.state === 'done' || !!r.finished;
+  const oppPlanes = over ? (r.opp_planes || []).map(asPlane) : [];
+  const reveal = oppPlanes.length > 0;
+
   paintPlanes($('board-mine'), planes, myMarks, false, -1);
   $('board-mine').classList.remove('editing');
-  paintBoard($('board-enemy'), null, enemyMarks, live);
+  if (reveal) {
+    paintPlanes($('board-enemy'), oppPlanes, enemyMarks, false, -1);
+    $('board-enemy').classList.remove('live');
+    inkSetMode(false); // 已经亮牌，划线模式自动退出
+  } else {
+    paintBoard($('board-enemy'), null, enemyMarks, live);
+  }
+  $('board-enemy').classList.toggle('revealed', reveal);
+  if (ink.canvas) ink.canvas.classList.toggle('faded', reveal);
 
-  setTitles(`${r.names[r.me] || '我'} 的布阵`, `${r.names[1 - r.me] || '对手'} 的敌情`);
+  setTitles(`${r.names[r.me] || '我'} 的布阵`,
+    reveal ? `${r.names[1 - r.me] || '对手'} 的布阵` : `${r.names[1 - r.me] || '对手'} 的敌情`);
   applyDuelStatus(r);
 
   $('duel-code').textContent = r.code || '—';
@@ -435,14 +450,16 @@ function applyDuelStatus(r) {
   } else if (r.finished || r.state === 'done') {
     $('duel-rematch').hidden = false;
     const why = REASON[r.reason] || '对局结束';
+    // 亮牌了就在状态条上说一声，免得玩家没注意右边已经翻开了
+    const tip = (r.opp_planes && r.opp_planes.length) ? ' · 对方布阵已亮牌' : '';
     if (r.winner === r.me) {
       st.textContent = `🏆 你赢了（${why}）`;
       st.className = 'status done';
-      setTurnbar('🏆 你赢了', why, 'done');
+      setTurnbar('🏆 你赢了', why + tip, 'done');
     } else {
       st.textContent = `你输了（${why}）`;
       st.className = 'status lose';
-      setTurnbar('这局输了', why, 'lose');
+      setTurnbar('这局输了', why + tip, 'lose');
     }
   } else if (live) {
     $('duel-rematch').hidden = true;
@@ -474,6 +491,7 @@ function applyDuelStatus(r) {
 function renderSolo() {
   resetTitles();
   const v = state.solo;
+  inkSetContext(v ? inkKeyOf('solo', v.id) : '');
   const mine = new Set(v ? v.my_planes : []);
   const myMarks = new Map((v ? v.my_marks : []).map((m) => [m.cell, m.fb]));
   const enemyMarks = new Map((v ? v.enemy_marks : []).map((m) => [m.cell, m.fb]));
@@ -481,11 +499,23 @@ function renderSolo() {
 
   // 练习局的布阵也按机分组上色；老服务端没有分组时退化成打平的格子
   const planes = (v && v.my_plane_groups)
-    ? v.my_plane_groups.map((p) => ({ cells: p.cells || [], head: p.head, alive: p.alive !== false }))
+    ? v.my_plane_groups.map(asPlane)
     : [];
+  const oppPlanes = (v && v.finished && v.enemy_planes) ? v.enemy_planes.map(asPlane) : [];
+  const reveal = oppPlanes.length > 0;
+
   paintPlanes($('board-mine'), planes, myMarks, false, -1);
   $('board-mine').classList.remove('editing');
-  paintBoard($('board-enemy'), null, enemyMarks, live);
+  if (reveal) {
+    paintPlanes($('board-enemy'), oppPlanes, enemyMarks, false, -1);
+    $('board-enemy').classList.remove('live');
+    inkSetMode(false);
+  } else {
+    paintBoard($('board-enemy'), null, enemyMarks, live);
+  }
+  $('board-enemy').classList.toggle('revealed', reveal);
+  if (ink.canvas) ink.canvas.classList.toggle('faded', reveal);
+  if (reveal) setTitles('布 阵 图', '陪练的布阵');
 
   const stats = $('stats');
   if (!v) {
@@ -1012,6 +1042,8 @@ function renderPlacing(r) {
   const editable = placingEditable(r);
   paintPlanes($('board-mine'), placingPlanes(), new Map(), editable, PLACE.selected);
   paintBoard($('board-enemy'), null, new Map(), false);
+  $('board-enemy').classList.remove('revealed');
+  if (ink.canvas) ink.canvas.classList.remove('faded');
 
   setTitles(`${r.names[r.me] || '我'} 的布阵`, `${r.names[1 - r.me] || '对手'} 的敌情`);
   applyDuelStatus(r);
@@ -1263,9 +1295,357 @@ $('place-unready').addEventListener('click', () => {
   send({ t: 'placing.ready', ready: false });
 });
 
+// ---------------------------------------------------------------- 敌情图划线
+// 照着纸面的习惯：在敌情图上划两下，把「这架飞机只可能朝那边」推出来。
+// 划线完全是本机行为：不上传、不进房间状态、对手看不到；
+// 按房间存在浏览器里，刷新/重连回来还在，换一局就自动换一张纸。
+const INK_COLORS = { red: '#d93a3f', amber: '#e08a00', blue: '#2f5fe0' };
+const INK_INDEX = 'pd_ink_index_v1';
+const INK_PREFIX = 'pd_ink_v1:';
+const INK_KEEP = 12;         // 最多留最近 12 局，超出按先后淘汰
+const INK_MAX_POINTS = 6000; // 单局点数上限，别让一整局的涂鸦把 localStorage 撑爆
+
+const ink = {
+  ready: false, canvas: null, ctx: null,
+  on: false, color: 'red',
+  strokes: [], cur: null, history: [],
+  key: '', w: 0, h: 0, dpr: 1,
+};
+
+function asPlane(p) {
+  if (!p) return { cells: [], head: '', alive: true };
+  return { cells: p.cells || [], head: p.head, alive: p.alive !== false };
+}
+
+function inkKeyOf(kind, id) { return id ? INK_PREFIX + kind + ':' + id : ''; }
+function inkColorOf(id) { return INK_COLORS[id] || INK_COLORS.red; }
+
+function inkInit() {
+  const cv = $('ink-enemy');
+  if (!cv || typeof cv.getContext !== 'function') return; // 老浏览器：划线不可用，其余照常
+  ink.canvas = cv;
+  try { ink.ctx = cv.getContext('2d'); } catch (e) { ink.ctx = null; }
+  if (!ink.ctx) return;
+  ink.ready = true;
+
+  cv.addEventListener('pointerdown', inkDown);
+  cv.addEventListener('pointermove', inkMove);
+  cv.addEventListener('pointerup', inkUp);
+  cv.addEventListener('pointercancel', inkCancel);
+  cv.addEventListener('contextmenu', (e) => { if (ink.on) e.preventDefault(); });
+
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => inkResize()).observe(cv.parentElement || cv);
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('resize', () => inkResize());
+    window.addEventListener('orientationchange', () => setTimeout(inkResize, 150));
+  }
+  inkResize();
+}
+
+// 画布尺寸跟着棋盘走：棋盘由 --cell 决定，媒体查询一变就要重算
+function inkResize() {
+  if (!ink.ready) return;
+  const layer = ink.canvas.parentElement;
+  if (!layer) return;
+  let w = 0;
+  let h = 0;
+  if (typeof layer.getBoundingClientRect === 'function') {
+    const r = layer.getBoundingClientRect();
+    w = Math.round(r.width);
+    h = Math.round(r.height);
+  }
+  if (!w || !h) { w = layer.clientWidth || 0; h = layer.clientHeight || 0; }
+  if (!w || !h) return;
+
+  const dpr = Math.min(3, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+  if (w === ink.w && h === ink.h && dpr === ink.dpr) return;
+  ink.w = w; ink.h = h; ink.dpr = dpr;
+  ink.canvas.width = Math.round(w * dpr);
+  ink.canvas.height = Math.round(h * dpr);
+  inkRedraw();
+}
+
+function inkPoint(e) {
+  const r = ink.canvas.getBoundingClientRect();
+  const w = r.width || 1;
+  const h = r.height || 1;
+  const x = Math.min(1, Math.max(0, (e.clientX - r.left) / w));
+  const y = Math.min(1, Math.max(0, (e.clientY - r.top) / h));
+  return [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
+}
+
+function inkDown(e) {
+  if (!ink.on || !ink.ready) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  ink.cur = { c: ink.color, pts: [inkPoint(e)] };
+  if (ink.canvas.setPointerCapture && e.pointerId !== undefined) {
+    try { ink.canvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+  }
+  inkRedraw();
+  e.preventDefault();
+}
+
+function inkMove(e) {
+  if (!ink.on || !ink.cur) return;
+  const p = inkPoint(e);
+  const last = ink.cur.pts[ink.cur.pts.length - 1];
+  // 1.2px 以内不记点：手指抖动不该画出毛刺，也能压住点数
+  if (Math.abs(p[0] - last[0]) * (ink.w || 400) < 1.2 &&
+      Math.abs(p[1] - last[1]) * (ink.h || 400) < 1.2) return;
+  ink.cur.pts.push(p);
+  if (ink.cur.pts.length > INK_MAX_POINTS) ink.cur.pts.shift();
+  inkRedraw();
+  e.preventDefault();
+}
+
+function inkUp(e) {
+  if (!ink.cur) return;
+  const s = ink.cur;
+  ink.cur = null;
+  if (s.pts && s.pts.length) {
+    inkPushHistory();
+    ink.strokes.push(s);
+    inkSave();
+  }
+  inkRedraw();
+  inkRefresh();
+  if (e && e.cancelable) e.preventDefault();
+}
+
+function inkCancel() {
+  if (!ink.cur) return;
+  ink.cur = null;
+  inkRedraw();
+}
+
+function inkPushHistory() {
+  ink.history.push(JSON.stringify(ink.strokes));
+  if (ink.history.length > 20) ink.history.shift();
+}
+
+function inkDrawStroke(ctx, s, w, h) {
+  const pts = s && s.pts;
+  if (!pts || !pts.length) return;
+  const lw = Math.max(2, Math.min(3.6, w / 105));
+  ctx.strokeStyle = inkColorOf(s.c);
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.lineWidth = lw;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (pts.length === 1) {
+    ctx.beginPath();
+    ctx.arc(pts[0][0] * w, pts[0][1] * h, lw * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    ctx.quadraticCurveTo(a[0] * w, a[1] * h, ((a[0] + b[0]) / 2) * w, ((a[1] + b[1]) / 2) * h);
+  }
+  const last = pts[pts.length - 1];
+  ctx.lineTo(last[0] * w, last[1] * h);
+  ctx.stroke();
+}
+
+function inkRedraw() {
+  if (!ink.ready || !ink.ctx) return;
+  const ctx = ink.ctx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, ink.canvas.width, ink.canvas.height);
+  if (!ink.w || !ink.h) return;
+  ctx.setTransform(ink.dpr, 0, 0, ink.dpr, 0, 0);
+  for (const s of ink.strokes) inkDrawStroke(ctx, s, ink.w, ink.h);
+  if (ink.cur) inkDrawStroke(ctx, ink.cur, ink.w, ink.h);
+}
+
+function inkSetMode(on) {
+  const next = !!on && ink.ready;
+  ink.on = next;
+  if (!next) ink.cur = null;
+  if (ink.canvas) ink.canvas.classList.toggle('on', next);
+  const board = $('board-enemy');
+  if (board) board.classList.toggle('inking', next);
+  inkRefresh();
+}
+
+function inkUndo() {
+  if (!ink.history.length) return;
+  try { ink.strokes = JSON.parse(ink.history.pop()); } catch (e) { ink.strokes = []; }
+  ink.cur = null;
+  inkSave();
+  inkRedraw();
+  inkRefresh();
+}
+
+function inkClear() {
+  if (!ink.strokes.length) return;
+  inkPushHistory(); // 清错了还能撤销回来
+  ink.strokes = [];
+  ink.cur = null;
+  inkSave();
+  inkRedraw();
+  inkRefresh();
+}
+
+function inkRefresh() {
+  const n = ink.strokes.length;
+  const undo = $('ink-undo');
+  const clear = $('ink-clear');
+  const toggle = $('ink-toggle');
+  if (undo) undo.disabled = !ink.history.length;
+  if (clear) clear.disabled = !n;
+  if (toggle) {
+    toggle.classList.toggle('on', ink.on);
+    if (toggle.setAttribute) toggle.setAttribute('aria-pressed', ink.on ? 'true' : 'false');
+    const txt = $('ink-toggle-txt');
+    if (txt) txt.textContent = ink.on ? '划线中' : '划线';
+  }
+  document.querySelectorAll('.ink-sw').forEach((b) => {
+    b.classList.toggle('on', b.dataset.color === ink.color);
+  });
+  inkHint();
+}
+
+function inkHint() {
+  const el = $('ink-hint');
+  if (!el) return;
+  const r = state.room;
+  const over = (r && (r.state === 'done' || r.finished)) || !!(state.solo && state.solo.finished);
+  let text = '';
+  let cls = 'ink-hint';
+  if (ink.on) {
+    text = '划线中：点格子不会开火，画完再点一次「划线中」退出（Esc）';
+    cls += ' on';
+  } else if (over) {
+    text = '已亮牌：对方的飞机位置已经标在图上';
+  } else if (ink.strokes.length) {
+    text = `已标记 ${ink.strokes.length} 笔（仅自己可见，刷新不丢）`;
+  }
+  el.textContent = text;
+  el.className = cls;
+  el.hidden = !text;
+}
+
+// 工具条只在「有一局可看」时出现；离开房间顺手退出划线模式
+function inkSyncChrome() {
+  const live = !!state.room || !!state.solo;
+  const tools = $('ink-tools');
+  if (tools) tools.hidden = !live;
+  if (!live && ink.on) inkSetMode(false);
+  inkRefresh();
+}
+
+function inkSetContext(key) {
+  key = key || '';
+  if (key === ink.key) return;
+  ink.key = key;
+  ink.strokes = key ? inkLoad(key) : [];
+  ink.cur = null;
+  ink.history = [];
+  inkRedraw();
+  inkRefresh();
+}
+
+function inkLoad(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const data = JSON.parse(raw);
+    const list = Array.isArray(data) ? data : (data && Array.isArray(data.strokes) ? data.strokes : []);
+    const out = [];
+    let total = 0;
+    for (const s of list) {
+      if (!s || typeof s.c !== 'string' || !INK_COLORS[s.c] || !Array.isArray(s.pts)) continue;
+      const pts = [];
+      for (const p of s.pts) {
+        if (!Array.isArray(p) || p.length < 2) continue;
+        const x = Number(p[0]);
+        const y = Number(p[1]);
+        if (!isFinite(x) || !isFinite(y)) continue;
+        pts.push([Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]);
+        total += 1;
+        if (total >= INK_MAX_POINTS) break;
+      }
+      if (pts.length) out.push({ c: s.c, pts });
+      if (total >= INK_MAX_POINTS) break;
+    }
+    return out;
+  } catch (e) { return []; }
+}
+
+function inkSave() {
+  if (!ink.key) return;
+  try {
+    if (!ink.strokes.length) {
+      localStorage.removeItem(ink.key);
+      inkUnindex(ink.key);
+      return;
+    }
+    localStorage.setItem(ink.key, JSON.stringify({ v: 1, strokes: ink.strokes }));
+    inkIndex(ink.key);
+  } catch (e) { /* 隐身模式 / 空间满：还能画，只是不持久 */ }
+}
+
+function inkIndexList() {
+  try {
+    const raw = localStorage.getItem(INK_INDEX);
+    const v = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(v)) return [];
+    return v.filter((k) => typeof k === 'string' && k.indexOf(INK_PREFIX) === 0);
+  } catch (e) { return []; }
+}
+
+function inkIndex(key) {
+  const list = inkIndexList().filter((k) => k !== key);
+  list.push(key);
+  while (list.length > INK_KEEP) {
+    const drop = list.shift();
+    try { localStorage.removeItem(drop); } catch (e) { /* 忽略 */ }
+  }
+  try { localStorage.setItem(INK_INDEX, JSON.stringify(list)); } catch (e) { /* 忽略 */ }
+}
+
+function inkUnindex(key) {
+  const list = inkIndexList().filter((k) => k !== key);
+  try { localStorage.setItem(INK_INDEX, JSON.stringify(list)); } catch (e) { /* 忽略 */ }
+}
+
+function inkBind() {
+  const toggle = $('ink-toggle');
+  if (toggle) toggle.addEventListener('click', () => inkSetMode(!ink.on));
+  const undo = $('ink-undo');
+  if (undo) undo.addEventListener('click', inkUndo);
+  const clear = $('ink-clear');
+  if (clear) clear.addEventListener('click', inkClear);
+  document.querySelectorAll('.ink-sw').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (INK_COLORS[b.dataset.color]) ink.color = b.dataset.color;
+      inkRefresh();
+    });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = ((e.target && e.target.tagName) || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (e.key === 'Escape' && ink.on) { inkSetMode(false); e.preventDefault(); return; }
+    if ((e.key === 'p' || e.key === 'P') && (state.room || state.solo)) {
+      inkSetMode(!ink.on);
+      e.preventDefault();
+    }
+  });
+}
+
 // ---------------------------------------------------------------- 启动
 buildBoard($('board-mine'), false);
 buildBoard($('board-enemy'), true);
+inkInit();
+inkBind();
 render();
 initSegs();
 loadSession();

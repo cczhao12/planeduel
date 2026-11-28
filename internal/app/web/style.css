@@ -236,19 +236,83 @@ button.wide { width: 100%; }
   gap: var(--gap); margin-bottom: 8px;
 }
 .grid-title {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 34px;
   background: linear-gradient(180deg, #f4f6f9, #eceff4);
   border: 1px solid #d7dde7; border-left: 3px solid var(--line-strong);
-  border-radius: 6px; padding: 6px 10px;
+  border-radius: 6px; padding: 4px 8px 4px 10px;
   font-size: 13px; font-weight: 700; letter-spacing: 2px; color: #2a3140;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.grid-title span {
+.grid-title .gt-text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 700; letter-spacing: 2px;
+}
+.grid-title .gt-sub {
   font-weight: 400; font-size: 11.5px; letter-spacing: 0;
-  color: var(--muted); margin-left: 8px;
+  color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 0 1 auto;
 }
+
+/* 敌情图上的划线工具条：窄屏会自动折行，不挤掉标题 */
+.ink-tools {
+  margin-left: auto; flex: none;
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  justify-content: flex-end; row-gap: 4px;
+}
+.ink-tools[hidden] { display: none; }
+.ink-btn {
+  height: 26px; padding: 0 8px;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0;
+  border-radius: 7px; border: 1px solid #dfe4ec; background: #fff;
+  color: #4a5464; box-shadow: none;
+}
+.ink-btn:hover { background: #f6f8fc; border-color: #c9d4e4; transform: none; }
+.ink-btn:active { transform: none; }
+.ink-btn.on {
+  background: linear-gradient(180deg, #eaf1ff, #dfe9ff);
+  border-color: #a9c3f5; color: var(--brand-ink);
+  box-shadow: inset 0 0 0 1px #c9dbfb;
+}
+.ink-btn:disabled { opacity: .42; cursor: not-allowed; }
+.ink-ico { font-style: normal; font-size: 12px; line-height: 1; }
+
+.ink-colors { display: inline-flex; align-items: center; gap: 3px; }
+.ink-sw {
+  width: 15px; height: 15px; padding: 0; border-radius: 50%;
+  border: 2px solid #fff; background: #999; box-shadow: 0 0 0 1px #d3dae5;
+  transition: box-shadow .15s, transform .12s;
+}
+.ink-sw:hover { transform: none; border-color: #fff; }
+.ink-sw.on { box-shadow: 0 0 0 2px var(--brand); }
+.ink-sw[data-color="red"] { background: #d93a3f; }
+.ink-sw[data-color="amber"] { background: #e08a00; }
+.ink-sw[data-color="blue"] { background: #2f5fe0; }
 
 .sheets { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
 .grid-wrap { display: flex; justify-content: center; }
+.grid-col { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+
+/* 敌情图 + 划线画布：画布铺在棋盘上，只有划线模式才接收指针事件 */
+.board-layer { position: relative; display: inline-block; line-height: 0; }
+.ink {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; touch-action: none;
+  border-radius: 4px; z-index: 2;
+  transition: opacity .2s;
+}
+.ink.on { pointer-events: auto; cursor: crosshair; }
+.ink.faded { opacity: .4; }
+.board.inking { border-color: var(--brand); }
+
+.ink-hint {
+  margin: 0; font-size: 11.5px; color: #6d7787; text-align: center;
+  line-height: 1.4;
+}
+.ink-hint[hidden] { display: none; }
+.ink-hint.on { color: var(--brand-ink); font-weight: 700; }
 
 .board {
   display: grid;
@@ -477,8 +541,12 @@ code {
   .turnbar .tb-sub { display: none; }
   .sheet-head { grid-template-columns: 1fr; gap: 6px; }
   .sheets { grid-template-columns: 1fr; gap: 16px; }
-  .grid-title { font-size: 12px; letter-spacing: 1px; }
-  .grid-title span { display: none; }
+  .grid-title { font-size: 12px; letter-spacing: 1px; flex-wrap: wrap; row-gap: 3px; }
+  .grid-title .gt-text { letter-spacing: 1px; }
+  .grid-title .gt-sub { display: none; }
+  /* 手机上一行塞不下「划线 / 三色 / 撤销 / 清除」，整条工具换到第二行 */
+  .ink-tools { flex: 1 0 100%; margin-left: 0; justify-content: flex-start; gap: 4px; }
+  .ink-btn { padding: 0 6px; }
   .legend { gap: 4px 12px; font-size: 11px; }
   .side { grid-template-columns: 1fr; }
   .modal-card { width: 100%; }
@@ -537,3 +605,15 @@ code {
 .placing-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .placing-actions .btn-sm, .placing-actions .primary { flex: 0 0 auto; }
 .placing-bar .hint { margin: 0; }
+
+/* ---------------------------------------------------------------- 亮牌
+   对局结束（打赢/超时/掉线/对手退出）后，敌情图叠加对方的真实布阵：
+   沿用布阵图的三种机色 + 机头圆点，命中/击落标记仍然压在最上面。 */
+.board.revealed { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(47, 95, 224, .14); }
+.board.revealed .cell.lost { opacity: 1; }   /* 亮牌时不再变淡，胜负看机头的红点 */
+
+/* 机头与击落标记同格时，优先显示「死」符号，别被机头圆点盖掉 */
+.cell.kill.head::after {
+  content: "◎";
+  width: auto; height: auto; background: none; border-radius: 0;
+}

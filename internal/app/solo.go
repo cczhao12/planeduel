@@ -52,6 +52,7 @@ type soloView struct {
 	EnemyAlive int         `json:"enemy_alive"`
 	MyPlanes   []string    `json:"my_planes"`   // 布阵图上的飞机格（打平，兼容旧前端）
 	MyPlaneGroups []planeView `json:"my_plane_groups"` // 按机分组：每架的格子/机头/是否存活
+	EnemyPlanes   []planeView `json:"enemy_planes,omitempty"` // 练习局结束后亮出陪练的布阵
 	MyHeads    []string    `json:"my_heads"`    // 我的机头
 	MyMarks    []mark      `json:"my_marks"`    // 对手打在我棋盘上的结果
 	EnemyMarks []mark      `json:"enemy_marks"` // 我打在敌情图上的结果
@@ -229,6 +230,10 @@ func (s *Solo) view() soloView {
 		} else {
 			v.EnemyMarks = append(v.EnemyMarks, mk)
 		}
+	}
+	// 练习局同样在结束后亮牌，方便对着真实机位复盘
+	if s.m.Finished() {
+		v.EnemyPlanes = boardPlaneViews(s.m.Board(1))
 	}
 	return v
 }
