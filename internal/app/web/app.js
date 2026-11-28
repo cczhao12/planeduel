@@ -14,6 +14,9 @@ const state = {
   invite: null,
   spectate: null,
   noReconnect: false,
+  chat: [],          // 当前这局的聊天记录（只存在内存里，房间没了就没了）
+  chatKey: '',       // 记录属于哪一局，换局自动清空
+  chatMute: false,   // 屏蔽对手消息（存 localStorage）
 };
 
 const $ = (id) => document.getElementById(id);
@@ -360,6 +363,9 @@ function handleWS(msg) {
     case 'pong':
       lastPongAt = Date.now();
       break;
+    case 'chat':
+      onChat(msg);
+      break;
     case 'players':
       state.players = msg.list || [];
       renderPlayers();
@@ -433,6 +439,112 @@ function handleWS(msg) {
   }
 }
 
+// ---------------------------------------------------------------- 对局聊天
+// 消息只在内存里：不落库、不写 localStorage，换局/退房即清空。
+// 屏蔽只挡「对手」（观战者不算），关掉屏蔽还能看到之前的记录。
+const CHAT_KEEP = 100;
+
+function chatVisible() { return !!(state.room || state.spectate); }
+
+function chatKeyOf() {
+  if (state.room) return 'room:' + state.room.id;
+  if (state.spectate) return 'spec:' + (state.spectate.code || '');
+  return '';
+}
+
+// 换一局就换一张纸：聊天记录不跨局
+function syncChatContext() {
+  const box = $('chat');
+  if (box) box.hidden = !chatVisible();
+  const mute = $('chat-mute');
+  if (mute) mute.hidden = !state.room; // 观战没有"对手"可屏蔽
+  const key = chatKeyOf();
+  if (key === state.chatKey) return;
+  state.chatKey = key;
+  state.chat = [];
+  renderChat();
+}
+
+function chatMuted(m) {
+  return state.chatMute && !!state.room && m.by >= 0 && m.by !== state.room.me;
+}
+
+function renderChat() {
+  const list = $('chat-list');
+  if (!list) return;
+  const items = (state.chat || []).filter((m) => !chatMuted(m));
+  list.innerHTML = '';
+  if (!items.length) {
+    const p = document.createElement('p');
+    p.className = 'chat-empty';
+    p.textContent = (state.chat || []).length ? '对方的消息已屏蔽（点右上角恢复）' : '还没有人说话';
+    list.appendChild(p);
+    return;
+  }
+  // 只渲染最近 60 条，长局也不会把 DOM 撑大
+  for (const m of items.slice(-60)) {
+    const wrap = document.createElement('div');
+    wrap.className = 'chat-msg' + (m.me ? ' me' : '') + (m.by < 0 ? ' spec' : '');
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = m.me ? '我' : (m.name || '对手');
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = m.text; // 只走 textContent，绝不让消息变成 HTML
+    wrap.appendChild(who);
+    wrap.appendChild(bubble);
+    list.appendChild(wrap);
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+function onChat(m) {
+  if (!m || typeof m.text !== 'string') return;
+  const by = typeof m.by === 'number' ? m.by : -1;
+  state.chat.push({
+    name: String(m.name || ''),
+    text: m.text.slice(0, 120),
+    by,
+    me: !!state.nick && m.name === state.nick, // 昵称在 hub 里唯一，用它判断"是不是我"
+  });
+  if (state.chat.length > CHAT_KEEP) state.chat.shift();
+  renderChat();
+}
+
+function sendChat() {
+  const input = $('chat-input');
+  if (!input) return;
+  const text = (input.value || '').trim();
+  if (!text) return;
+  if (!send({ t: 'chat', text })) return; // 没连上就先留着草稿
+  input.value = '';
+}
+
+function setChatMute(on) {
+  state.chatMute = !!on;
+  try { localStorage.setItem('pd_chat_mute', state.chatMute ? '1' : '0'); } catch (e) { /* 忽略 */ }
+  const btn = $('chat-mute');
+  if (btn) {
+    btn.classList.toggle('on', state.chatMute);
+    btn.textContent = state.chatMute ? '已屏蔽对方' : '屏蔽对方';
+    if (btn.setAttribute) btn.setAttribute('aria-pressed', state.chatMute ? 'true' : 'false');
+  }
+  renderChat();
+}
+
+function initChat() {
+  const form = $('chat-form');
+  if (form) form.addEventListener('submit', (e) => {
+    if (e.preventDefault) e.preventDefault();
+    sendChat();
+  });
+  const mute = $('chat-mute');
+  if (mute) mute.addEventListener('click', () => setChatMute(!state.chatMute));
+  let saved = false;
+  try { saved = localStorage.getItem('pd_chat_mute') === '1'; } catch (e) { saved = false; }
+  setChatMute(saved);
+}
+
 // ---------------------------------------------------------------- 棋盘
 function buildBoard(node, clickable) {
   node.innerHTML = '';
@@ -492,6 +604,7 @@ function render() {
 
   renderPlayers();
   inkSyncChrome();
+  syncChatContext();
 }
 
 function setTitles(mine, enemy) {
@@ -1857,6 +1970,7 @@ buildBoard($('board-mine'), false);
 buildBoard($('board-enemy'), true);
 inkInit();
 inkBind();
+initChat();
 render();
 initSegs();
 loadSession();

@@ -382,6 +382,45 @@ button.wide { width: 100%; }
 .sw.hit  { background: var(--hit);  color: #5f3d00; }
 .sw.kill { background: var(--kill); color: #fff; }
 
+/* ---------------- 对局聊天 ----------------
+   放在棋盘下面，不抢棋盘的地方；手机键盘弹起时浏览器会自动把输入框滚进视野，
+   比 fixed 浮层稳（fixed 在 iOS 上会被键盘盖住）。 */
+.chat { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line-2); }
+.chat[hidden] { display: none; }
+.chat-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.chat-head b { font-size: 12.5px; letter-spacing: .5px; color: #2a3140; }
+.chat-hint { font-size: 11px; color: var(--muted); }
+.chat-mute {
+  margin-left: auto; height: 27px; padding: 0 10px;
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0;
+  border-radius: 8px; border: 1px solid #dfe4ec; background: #fff;
+  color: #4a5464; box-shadow: none;
+}
+.chat-mute:hover { background: #f6f8fc; transform: none; }
+.chat-mute[hidden] { display: none; }
+.chat-mute.on { background: #fff3f2; border-color: #f0c4bf; color: #c0392b; }
+.chat-list {
+  height: 118px; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 7px;
+  padding: 7px 8px; background: #fbfcfe;
+  border: 1px solid #e6eaf1; border-radius: 9px;
+}
+.chat-empty { margin: auto; font-size: 11.5px; color: #b3bbc7; }
+.chat-msg { display: flex; flex-direction: column; gap: 2px; max-width: 84%; }
+.chat-msg .who { font-size: 10.5px; color: #9aa3b2; }
+.chat-msg .bubble {
+  font-size: 12.5px; line-height: 1.45; padding: 6px 9px;
+  border-radius: 10px; background: #eef1f6; color: #2b3240;
+  white-space: pre-wrap; word-break: break-word;
+}
+.chat-msg.me { align-self: flex-end; align-items: flex-end; }
+.chat-msg.me .bubble { background: var(--brand); color: #fff; }
+.chat-msg.spec .bubble { background: #fff; border: 1px solid #e2e7ef; }
+.chat-msg.spec .who::after { content: " · 观战"; color: #b3bbc7; }
+.chat-form { display: flex; gap: 6px; margin-top: 8px; }
+.chat-form input { flex: 1; min-width: 0; height: 34px; font-size: 12.5px; }
+.chat-send { height: 34px; padding: 0 15px; font-size: 12.5px; flex: none; }
+
 /* ---------------- 侧栏 ---------------- */
 .side { display: grid; gap: 14px; }
 .card {
@@ -587,6 +626,9 @@ code {
   .ink-btn { height: 38px; padding: 0 14px; font-size: 13.5px; border-radius: 10px; }
   .ink-sw { width: 24px; height: 24px; }
   .ink-colors { gap: 7px; }
+  .chat-list { height: 104px; }
+  .chat-form input, .chat-send { height: 40px; }
+  .chat-send { padding: 0 16px; }
   .legend { gap: 4px 12px; font-size: 11px; }
   .side { grid-template-columns: 1fr; }
   .modal-card { width: 100%; }

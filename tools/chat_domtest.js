@@ -1,0 +1,178 @@
+// 对局聊天前端逻辑测试：渲染、屏蔽、发送、换局清空。
+// 用极简 DOM 桩跑真实 app.js，不测像素，只测"玩家看到什么、发出去什么"。
+const fs = require('fs');
+const vm = require('vm');
+
+const appPath = process.argv[2];
+
+class ClassList {
+  constructor(el) { this.el = el; }
+  add(...c) { c.forEach((x) => this.el._cls.add(x)); }
+  remove(...c) { c.forEach((x) => this.el._cls.delete(x)); }
+  contains(c) { return this.el._cls.has(c); }
+  toggle(c, on) {
+    const has = this.el._cls.has(c);
+    const next = on === undefined ? !has : !!on;
+    if (next) this.el._cls.add(c); else this.el._cls.delete(c);
+    return next;
+  }
+}
+
+class El {
+  constructor(tag = 'div') {
+    this.tagName = (tag || 'div').toUpperCase();
+    this.children = [];
+    this.dataset = {};
+    this.style = {};
+    this._cls = new Set();
+    this._html = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.value = '';
+    this.textContent = '';
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
+    this._listeners = {};
+  }
+  get classList() { return new ClassList(this); }
+  set className(v) { this._cls = new Set(String(v || '').split(/\s+/).filter(Boolean)); }
+  get className() { return [...this._cls].join(' '); }
+  set innerHTML(v) { this._html = v; if (!v) this.children = []; }
+  get innerHTML() { return this._html; }
+  appendChild(c) { this.children.push(c); return c; }
+  addEventListener(t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); }
+  removeEventListener() {}
+  setAttribute() {}
+  focus() {}
+  getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 400 }; }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  fire(type, ev) { (this._listeners[type] || []).forEach((fn) => fn(ev || { preventDefault() {} })); }
+}
+
+function makeStorage() {
+  const d = new Map();
+  return {
+    getItem: (k) => (d.has(k) ? d.get(k) : null),
+    setItem: (k, v) => d.set(k, String(v)),
+    removeItem: (k) => d.delete(k),
+  };
+}
+
+const els = new Map();
+const doc = {
+  getElementById: (id) => { if (!els.has(id)) els.set(id, new El()); return els.get(id); },
+  createElement: (tag) => new El(tag),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  elementFromPoint: () => null,
+  addEventListener: () => {},
+};
+
+const sandbox = {
+  document: doc,
+  location: { href: 'http://127.0.0.1:28082/' },
+  sessionStorage: makeStorage(),
+  localStorage: makeStorage(),
+  fetch: () => Promise.reject(new Error('offline (stub)')),
+  WebSocket: class { constructor() { this.readyState = 3; } send() {} close() {} addEventListener() {} },
+  setInterval: () => 1,
+  setTimeout: () => 1,
+  clearInterval: () => {},
+  clearTimeout: () => {},
+  console,
+  URL, Date, Math, JSON, Promise, Error, Set, Map, Number, String, Array, Object, Intl, isFinite, parseInt,
+  window: { devicePixelRatio: 1, addEventListener: () => {} },
+};
+
+const ctx = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(appPath, 'utf8'), ctx, { filename: 'app.js' });
+const run = (code) => vm.runInContext(code, ctx);
+const $ = (id) => els.get(id);
+
+let fails = 0;
+function runCase(name, fn) {
+  try { fn(); console.log('  ✓ ' + name); }
+  catch (e) { console.log('  ✗ ' + name + ' → ' + e.message); fails += 1; }
+}
+function assert(cond, msg) { if (!cond) throw new Error(msg); }
+function eq(a, b, msg) { if (a !== b) throw new Error(`${msg}（got ${JSON.stringify(a)}，want ${JSON.stringify(b)}）`); }
+
+const entries = () => $('chat-list').children;
+
+runCase('没进局不显示聊天面板', () => {
+  run("state.nick='甲'; state.room=null; state.spectate=null; syncChatContext();");
+  eq($('chat').hidden, true, '大厅里不该出现聊天面板');
+});
+
+runCase('进局后显示，并给出空提示', () => {
+  run("state.room={id:'r1',me:0,names:['甲','乙'],state:'playing'}; syncChatContext(); renderChat();");
+  eq($('chat').hidden, false, '对局中应显示聊天面板');
+  eq(entries().length, 1, '空列表应只有一行提示');
+  eq(entries()[0].textContent, '还没有人说话', '提示文案不对');
+});
+
+runCase('收消息：对手、自己、观战样式区分', () => {
+  run("handleWS({t:'chat',by:1,name:'乙',text:'你好啊'});");
+  eq(entries().length, 1, '应渲染一条消息');
+  eq(entries()[0].children[1].textContent, '你好啊', '内容不对');
+  assert(!entries()[0].classList.contains('me'), '对手消息不应靠右');
+
+  run("handleWS({t:'chat',by:0,name:'甲',text:'我来了'});");
+  eq(entries().length, 2, '应有两条');
+  assert(entries()[1].classList.contains('me'), '自己的消息应靠右');
+  eq(entries()[1].children[0].textContent, '我', '自己应显示「我」');
+
+  run("handleWS({t:'chat',by:-1,name:'丙',text:'围观'});");
+  eq(entries().length, 3, '应有三条');
+  assert(entries()[2].classList.contains('spec'), '观战消息应有 spec 标记');
+});
+
+runCase('屏蔽对手：只剩自己的和观战的', () => {
+  run("setChatMute(true);");
+  eq(entries().length, 2, '屏蔽后应该只剩两条（我 + 观战）');
+  eq(entries()[0].children[1].textContent, '我来了', '自己的消息应保留');
+  eq(entries()[1].children[1].textContent, '围观', '观战消息不应被屏蔽');
+
+  run("setChatMute(false);");
+  eq(entries().length, 3, '取消屏蔽后应恢复显示');
+});
+
+runCase('超长消息前端也截断到 120 字', () => {
+  const long = '飞'.repeat(300);
+  run(`handleWS({t:'chat',by:1,name:'乙',text:${JSON.stringify(long)}})`);
+  const bubble = entries()[entries().length - 1].children[1];
+  eq([...bubble.textContent].length, 120, '应截断到 120 字');
+});
+
+runCase('消息当作纯文本渲染（不会被当成 HTML）', () => {
+  run("handleWS({t:'chat',by:1,name:'乙',text:'<img src=x onerror=1>'});");
+  const bubble = entries()[entries().length - 1].children[1];
+  eq(bubble.textContent, '<img src=x onerror=1>', '内容应原样当文本');
+  eq(bubble.innerHTML, '', '不应写入 innerHTML');
+});
+
+runCase('发送：只有非空才发，发完清空输入框', () => {
+  run('globalThis.__sent = []; ws = { readyState: 1, send: (d) => globalThis.__sent.push(d) };');
+  const input = run("$('chat-input')"); // 元素在首次用到时才被创建
+  input.value = '  开一局？  ';
+  $('chat-form').fire('submit');
+  const got = vm.runInContext('globalThis.__sent', ctx);
+  eq(got.length, 1, '应发出一条消息');
+  eq(JSON.parse(got[0]).t, 'chat', '消息类型应为 chat');
+  eq(JSON.parse(got[0]).text, '开一局？', '应去掉首尾空格');
+  eq(input.value, '', '发完应清空输入框');
+
+  input.value = '   ';
+  $('chat-form').fire('submit');
+  eq(vm.runInContext('globalThis.__sent', ctx).length, 1, '空白消息不应发送');
+});
+
+runCase('换一局自动清空聊天记录', () => {
+  run("state.room={id:'r2',me:1,names:['甲','乙'],state:'playing'}; syncChatContext();");
+  assert(!entries().some((e) => e.children.length && e.children[1].textContent === '围观'),
+    '上一局的消息不该带到新局');
+});
+
+console.log(fails === 0 ? '\n对局聊天逻辑全部通过' : `\n${fails} 项失败`);
+process.exit(fails === 0 ? 0 : 1);

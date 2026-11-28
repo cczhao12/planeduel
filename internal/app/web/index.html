@@ -81,6 +81,22 @@
       <span><b class="sw hit">×</b>中（伤）</span>
       <span><b class="sw kill">◎</b>死（机头）</span>
     </div>
+
+    <!-- 对局聊天：只在该局存在时出现，消息不落库，房间没了就没了 -->
+    <div class="chat" id="chat" hidden>
+      <div class="chat-head">
+        <b>对局聊天</b>
+        <span class="chat-hint">双方与观战可见</span>
+        <button id="chat-mute" class="chat-mute" type="button" aria-pressed="false" title="屏蔽对手发来的消息">屏蔽对方</button>
+      </div>
+      <div class="chat-list" id="chat-list">
+        <p class="chat-empty" id="chat-empty">还没有人说话</p>
+      </div>
+      <form class="chat-form" id="chat-form" autocomplete="off">
+        <input id="chat-input" maxlength="120" placeholder="说点什么…（回车发送）" aria-label="聊天内容">
+        <button class="primary chat-send" type="submit" id="chat-send">发送</button>
+      </form>
+    </div>
   </section>
 
   <aside class="side">

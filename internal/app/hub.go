@@ -24,6 +24,11 @@ const (
 	maxTurnSec     = 900
 	idleLimit   = 150 * time.Second
 	roomCodeLen = 6
+
+	// 对局聊天：不落库、不写日志，房间没了就没了
+	chatMaxRunes = 120             // 单条最多多少字
+	chatBurst    = 5               // 一个窗口内最多几条
+	chatWindow   = 5 * time.Second // 限频窗口
 )
 
 // Client 是一条 WebSocket 连接（一个已登录昵称）。
@@ -36,6 +41,10 @@ type Client struct {
 	room     *Room
 	specRoom *Room // 正在观战的房间
 	lastSeen time.Time
+
+	// 聊天限频（只在读循环的 goroutine 里读写，不需要加锁）
+	chatWin time.Time
+	chatN   int
 }
 
 // notifyReplaced 告诉被顶替的连接：同一个身份在别处连上了，别再自动重连。
@@ -187,6 +196,69 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+// ---------------------------------------------------------------- 聊天
+// 只在对局/观战里可用；消息不落库、不写日志，房间没了就没了。
+// 观战者能看能发（by=-1），对局双方是 by=0/1。
+
+// allowChat 简单的滑动窗口限频：5 秒内最多 5 条。
+func (c *Client) allowChat(now time.Time) bool {
+	if c.chatWin.IsZero() || now.Sub(c.chatWin) > chatWindow {
+		c.chatWin = now
+		c.chatN = 0
+	}
+	c.chatN++
+	return c.chatN <= chatBurst
+}
+
+func (h *Hub) doChat(c *Client, raw string) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return
+	}
+	if rs := []rune(text); len(rs) > chatMaxRunes {
+		text = string(rs[:chatMaxRunes])
+	}
+	if !c.allowChat(time.Now()) {
+		h.sendErr(c, "发得太快了，歇一下再发")
+		return
+	}
+	r := c.room
+	if r == nil {
+		r = c.specRoom
+	}
+	if r == nil {
+		h.sendErr(c, "先进入对局或观战才能聊天")
+		return
+	}
+	h.broadcastChat(r, c, text)
+}
+
+// broadcastChat 把一条消息发给房间里的两名玩家和所有观战者。
+// by 由服务端按座位算，不接受客户端自报，避免冒充对手。
+func (h *Hub) broadcastChat(r *Room, from *Client, text string) {
+	r.mu.Lock()
+	by := -1
+	targets := make([]*Client, 0, 2+len(r.specs))
+	for i := 0; i < 2; i++ {
+		if r.clients[i] == from {
+			by = i
+		}
+		if r.clients[i] != nil {
+			targets = append(targets, r.clients[i])
+		}
+	}
+	targets = append(targets, r.specs...)
+	r.mu.Unlock()
+
+	msg := map[string]any{
+		"t": "chat", "by": by, "name": from.Nick, "text": text,
+		"at": time.Now().UnixMilli(),
+	}
+	for _, t := range targets {
+		h.send(t, msg)
+	}
+}
+
 // bind 让新连接接管同一 token 的旧座位（断线重连用）。
 // 只在「正在对局」时生效：已结束/等待中的房间不应该把玩家重新拉回去，
 // 否则关掉浏览器再打开，会莫名其妙回到上一局的残局界面。
@@ -285,6 +357,7 @@ func (h *Hub) handle(c *Client, data []byte) {
 		Continue *bool `json:"continue_on_hit"`
 		Placements []game.Placement `json:"placements"`
 		Ready      bool             `json:"ready"`
+		Text       string           `json:"text"`
 	}
 	if err := json.Unmarshal(data, &in); err != nil {
 		h.sendErr(c, "消息格式不对")
@@ -313,6 +386,8 @@ func (h *Hub) handle(c *Client, data []byte) {
 		h.doPlacingReady(c, in.Ready)
 	case "placing.rand":
 		h.doPlacingRand(c)
+	case "chat":
+		h.doChat(c, in.Text)
 	}
 }
 
