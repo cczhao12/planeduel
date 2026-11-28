@@ -481,19 +481,25 @@ function renderChat() {
     list.appendChild(p);
     return;
   }
-  // 只渲染最近 60 条，长局也不会把 DOM 撑大
+  // 只渲染最近 60 条，长局也不会把 DOM 撑大。
+  // 同一个人连续说话时只在第一条上显示名字，后面几条紧挨着，像聊天软件那样。
+  let prev = null;
   for (const m of items.slice(-60)) {
+    const cont = !!prev && prev.name === m.name && prev.by === m.by;
     const wrap = document.createElement('div');
-    wrap.className = 'chat-msg' + (m.me ? ' me' : '') + (m.by < 0 ? ' spec' : '');
-    const who = document.createElement('span');
-    who.className = 'who';
-    who.textContent = m.me ? '我' : (m.name || '对手');
+    wrap.className = 'chat-msg' + (m.me ? ' me' : '') + (m.by < 0 ? ' spec' : '') + (cont ? ' cont' : '');
+    if (!cont) {
+      const who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = m.me ? '我' : (m.name || '对手');
+      wrap.appendChild(who);
+    }
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
     bubble.textContent = m.text; // 只走 textContent，绝不让消息变成 HTML
-    wrap.appendChild(who);
     wrap.appendChild(bubble);
     list.appendChild(wrap);
+    prev = m;
   }
   list.scrollTop = list.scrollHeight;
 }

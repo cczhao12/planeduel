@@ -141,13 +141,15 @@ runCase('屏蔽对手：只剩自己的和观战的', () => {
 runCase('超长消息前端也截断到 120 字', () => {
   const long = '飞'.repeat(300);
   run(`handleWS({t:'chat',by:1,name:'乙',text:${JSON.stringify(long)}})`);
-  const bubble = entries()[entries().length - 1].children[1];
+  const last = entries()[entries().length - 1];
+  const bubble = last.children[last.children.length - 1];
   eq([...bubble.textContent].length, 120, '应截断到 120 字');
 });
 
 runCase('消息当作纯文本渲染（不会被当成 HTML）', () => {
   run("handleWS({t:'chat',by:1,name:'乙',text:'<img src=x onerror=1>'});");
-  const bubble = entries()[entries().length - 1].children[1];
+  const wraps = entries()[entries().length - 1];
+  const bubble = wraps.children[wraps.children.length - 1];
   eq(bubble.textContent, '<img src=x onerror=1>', '内容应原样当文本');
   eq(bubble.innerHTML, '', '不应写入 innerHTML');
 });
@@ -166,6 +168,22 @@ runCase('发送：只有非空才发，发完清空输入框', () => {
   input.value = '   ';
   $('chat-form').fire('submit');
   eq(vm.runInContext('globalThis.__sent', ctx).length, 1, '空白消息不应发送');
+});
+
+runCase('同一个人连续发言只显示一次名字', () => {
+  run("state.chat = []; state.chatKey=''; syncChatContext();");
+  run("handleWS({t:'chat',by:1,name:'乙',text:'第一句'});");
+  run("handleWS({t:'chat',by:1,name:'乙',text:'第二句'});");
+  run("handleWS({t:'chat',by:0,name:'甲',text:'插一句'});");
+  run("handleWS({t:'chat',by:1,name:'乙',text:'第三句'});");
+  const rows = entries();
+  eq(rows.length, 4, '应有四条消息');
+  eq(rows[0].children.length, 2, '第一条应有名字 + 气泡');
+  eq(rows[1].children.length, 1, '同一人接着说，不该再显示名字');
+  assert(rows[1].classList.contains('cont'), '连续消息应带 cont 标记（行距收紧）');
+  eq(rows[1].children[0].textContent, '第二句', '第二条只留气泡');
+  eq(rows[2].children.length, 2, '换人说话要重新显示名字');
+  eq(rows[3].children.length, 2, '换回上一个人，也要重新显示名字');
 });
 
 runCase('换一局自动清空聊天记录', () => {

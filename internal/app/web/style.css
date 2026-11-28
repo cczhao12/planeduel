@@ -413,6 +413,7 @@ button.wide { width: 100%; }
   border-radius: 10px; background: #eef1f6; color: #2b3240;
   white-space: pre-wrap; word-break: break-word;
 }
+.chat-msg.cont { margin-top: -4px; } /* 同一人连续发言：去掉重复名字，行距也收紧 */
 .chat-msg.me { align-self: flex-end; align-items: flex-end; }
 .chat-msg.me .bubble { background: var(--brand); color: #fff; }
 .chat-msg.spec .bubble { background: #fff; border: 1px solid #e2e7ef; }
