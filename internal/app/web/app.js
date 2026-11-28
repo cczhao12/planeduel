@@ -93,10 +93,59 @@ let reconnectAttempt = 0;
 let lastPongAt = 0;          // 最近一次收到 pong 的时间：判断"僵尸连接"
 let roomGuardTimer = null;   // 重连后等房间状态的兜底计时
 let lastWakeAt = 0;          // 前后台事件会连着来，避免重复探测
-const RECONNECT_WAIT = 4;    // 秒，断线后多久重试
+let offlineTimer = null;     // 断线遮罩的延迟显示（先给自动重连一点机会）
+let everConnected = false;   // 首屏还没连上时不要弹遮罩
+const RECONNECT_WAIT = 2;    // 秒，断线后多久重试
 const ROOM_GUARD_MS = 4000;  // 重连后这么久还没收到房间状态，就当这局已经没了
 
 function wsAlive() { return !!ws && ws.readyState === 1; }
+
+// ---------------------------------------------------------------- 断线遮罩
+// 手机切后台再回来，连接往往已经没了，棋盘还停在那儿，点哪都没反应。
+// 这里盖一层毛玻璃 + 一个大按钮：一眼知道断了，点一下就接上。
+function showOffline(opts) {
+  const box = $('offline');
+  if (!box) return;
+  const o = opts || {};
+  const title = $('offline-title');
+  const sub = $('offline-sub');
+  const tip = $('offline-tip');
+  const btn = $('offline-btn');
+  if (title) title.textContent = o.title || '连接已断开';
+  if (sub) sub.textContent = o.sub || '切出去再回来常常会断，点下面按钮立刻接上，不用刷新';
+  if (tip) tip.textContent = o.tip || '';
+  if (btn) {
+    btn.disabled = !!o.busy;
+    btn.textContent = o.busy ? '正在连接…' : (o.btn || '立即连接');
+  }
+  box.hidden = false;
+}
+
+function hideOffline() {
+  clearTimeout(offlineTimer);
+  offlineTimer = null;
+  const box = $('offline');
+  if (box) box.hidden = true;
+  const btn = $('offline-btn');
+  if (btn) { btn.disabled = false; btn.textContent = '立即连接'; }
+}
+
+// offlineSoon 先别急着糊屏：局域网重连常常两三百毫秒就好了，糊一下反而闪。
+function offlineSoon(delay) {
+  if (!everConnected) return; // 首屏加载时还没连上，属正常流程
+  clearTimeout(offlineTimer);
+  offlineTimer = setTimeout(() => {
+    if (wsAlive()) return;
+    showOffline({ tip: reconnectAttempt ? `正在自动重连…（第 ${reconnectAttempt} 次）` : '' });
+  }, delay === undefined ? 600 : delay);
+}
+
+function refreshOfflineTip(left) {
+  const box = $('offline');
+  if (!box || box.hidden) return;
+  const tip = $('offline-tip');
+  if (tip) tip.textContent = left > 0 ? `正在自动重连… 还剩 ${left}s` : '正在重连…';
+}
 
 function stopReconnect() {
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -119,15 +168,21 @@ function scheduleReconnect() {
   const label = () => `连接中断，${left}s 后重连（第 ${reconnectAttempt} 次）`;
   stopReconnect();
   setConn(label(), false);
+  offlineSoon(600);
+  // 遮罩已经在了：按钮放回可点状态，倒计时同步过去
+  const box = $('offline');
+  if (box && !box.hidden) showOffline({ tip: label() });
 
   reconnectTick = setInterval(() => {
     left -= 1;
     if (left > 0) {
       setConn(label(), false);
+      refreshOfflineTip(left);
     } else {
       clearInterval(reconnectTick);
       reconnectTick = null;
       setConn(`正在重连…（第 ${reconnectAttempt} 次）`, false);
+      refreshOfflineTip(0);
     }
   }, 1000);
 
@@ -206,8 +261,10 @@ function connectWS(force) {
   sock.onopen = () => {
     if (ws !== sock) return;
     reconnectAttempt = 0;
+    everConnected = true;
     lastPongAt = Date.now();
     stopReconnect();
+    hideOffline();
     const btn = $('reconnect');
     if (btn) btn.hidden = true;
     setConn('已连接', true);
@@ -274,15 +331,16 @@ function wakeUp() {
   if (!wsAlive()) {
     reconnectAttempt = 0;
     connectWS();
+    offlineSoon(400); // 400ms 还没连上就糊屏，让玩家知道"在连了"
     return;
   }
-  // 看着还连着，但可能是"僵尸连接"：发个 ping，2 秒没回音就当断了
+  // 看着还连着，但可能是"僵尸连接"：发个 ping，1.5 秒没回音就当断了
   const at = now;
   send({ t: 'ping' });
   setTimeout(() => {
     if (!wsAlive() || lastPongAt >= at) return;
     forceReconnect();
-  }, 2000);
+  }, 1500);
 }
 
 // 页面回到前台 / 网络恢复 / 从往返缓存恢复：都立刻检查一次连接
@@ -345,7 +403,7 @@ function handleWS(msg) {
     case 'dup':
     case 'replaced':
       // 同一个身份在别处连上了（刷新/另开窗口/旧连接僵死）：停止自动重连，
-      // 但保留「立即重连」按钮 —— 点一下就能把身份夺回来。
+      // 但留一个「立即重连」按钮 —— 点一下就能把身份夺回来。
       state.noReconnect = true;
       stopReconnect();
       setConn('已在其他窗口连接', false);
@@ -353,6 +411,11 @@ function handleWS(msg) {
         const btn = $('reconnect');
         if (btn) btn.hidden = false;
       }
+      showOffline({
+        title: '已在其他窗口连接',
+        sub: '如果这是你刚刷新、或者只想用当前窗口，点下面按钮把这局夺回来',
+        btn: '立即重连',
+      });
       $('log').className = 'log err';
       $('log').textContent = (msg.msg || '') +
         ' 如果这是你刚刷新或只想用当前窗口，点「立即重连」即可继续这局。';
@@ -844,6 +907,18 @@ $('reconnect').addEventListener('click', () => {
   reconnectAttempt = 0;
   state.noReconnect = false; // 手动夺回后恢复正常自动重连
   stopReconnect();
+  connectWS(true);
+});
+
+// 遮罩上的大按钮：点了立刻连，不等倒计时
+$('offline-btn').addEventListener('click', () => {
+  state.noReconnect = false;
+  reconnectAttempt = 0;
+  stopReconnect();
+  const btn = $('offline-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '正在连接…'; }
+  const tip = $('offline-tip');
+  if (tip) tip.textContent = '正在连接…';
   connectWS(true);
 });
 

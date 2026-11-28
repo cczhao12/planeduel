@@ -214,6 +214,17 @@
   </div>
 </div>
 
+<!-- 断线遮罩：手机切后台回来最常见的就是连接已经没了。
+     盖一层毛玻璃 + 一个大按钮，比让玩家对着点不动的棋盘强。 -->
+<div class="offline" id="offline" hidden>
+  <div class="offline-card">
+    <div class="offline-title" id="offline-title">连接已断开</div>
+    <p class="offline-sub" id="offline-sub">切出去再回来常常会断，点下面按钮立刻接上，不用刷新</p>
+    <button id="offline-btn" class="primary offline-btn" type="button">立即连接</button>
+    <p class="offline-tip" id="offline-tip">正在自动重连…</p>
+  </div>
+</div>
+
 <script src="app.js"></script>
 </body>
 </html>
