@@ -137,7 +137,7 @@ jobs:
           else
             gh release create "${TAG}" dist/*.fpk dist/*.sha256 \
               --title "纸上打飞机 ${TAG}" \
-              --notes "飞牛 fnOS 安装包（x86_64 + aarch64 合包）。App Center → 手动安装，选择本 fpk 即可。"
+              --notes "飞牛 fnOS 安装包（x86 / arm 分开打包，按机型选一个）。App Center → 手动安装，选择对应 fpk 即可。"
           fi
 
       # 推 main：更新同一个「自动构建」Release，下载链接固定，收藏一次就够了
@@ -151,20 +151,20 @@ jobs:
           set -euo pipefail
           TAG="latest-build"
           TITLE="自动构建 · v${V}"
-          FPK="$(basename dist/*.fpk)"
           NOTES="$(mktemp)"
           cat >"${NOTES}" <<EOF
           ## 纸上打飞机 · 自动构建 v${V}
 
           源码：\`${GITHUB_SHA:0:7}\`（${GITHUB_REF_NAME}）
 
-          飞牛 fnOS 安装：下载下面的 \`.fpk\`，在 **App Center → 手动安装** 里选择该文件。
-          安装包内含 \`x86_64\` 与 \`aarch64\` 两个二进制，安装时按机型自动选用。
+          飞牛 fnOS 安装：**按机型选一个** \`.fpk\`，在 **App Center → 手动安装** 里选择该文件。
 
-          | 文件 | 说明 |
+          | 文件 | 适用机型 |
           | --- | --- |
-          | \`${FPK}\` | 飞牛安装包 |
-          | \`${FPK}.sha256\` | 校验值 |
+          | \`planeduel_x86_v${V}.fpk\` | x86_64：AMD / Intel 机型（绝大多数飞牛设备） |
+          | \`planeduel_arm_v${V}.fpk\` | ARM64：飞牛 ARM 机型 |
+
+          两个包各带一个同名 \`.sha256\` 校验文件。装错架构时安装会被系统拒绝，不会损坏已有数据。
           EOF
 
           # 版本号每次都在变，先清掉旧资产，避免 Release 里堆一堆历史包

@@ -1,26 +1,28 @@
 # 纸上打飞机 · 飞牛 fnOS 应用
 #
 #   make test    跑全部单测
-#   make build   交叉编译 linux/amd64 服务端到打包目录
-#   make pack    打包 .fpk（自动下载 fnpack）
+#   make build   交叉编译 linux/amd64 + arm64 服务端到打包目录
+#   make pack    打包 .fpk（x86 与 arm 各一个，自动下载 fnpack）
 #   make all     test + pack
 #
 # 依赖：go、curl、make；打包另需 fnpack（本文件会自动下载 1.2.3）
+#
+# fnOS 的 manifest 里 platform 只能填单值（x86 / arm / all），
+# 所以双架构要出两个包：x86_64 二进制进 x86 包，aarch64 进 arm 包。
 
 APP        := planeduel
 PKGDIR     := dist/pkg/$(APP)
 MANIFEST   := $(PKGDIR)/manifest
 VERSION    := $(shell sed -n 's/^version[[:space:]]*=[[:space:]]*//p' $(MANIFEST) | tr -d ' ')
-PLATFORM   := $(shell sed -n 's/^platform[[:space:]]*=[[:space:]]*//p' $(MANIFEST) | tr -d ' ')
 BINDIR     := $(PKGDIR)/app/$(APP)
 BINPREFIX  := $(BINDIR)/$(APP)-server
-OUT        := dist/$(APP)_$(PLATFORM)_v$(VERSION).fpk
 
 FNPACK_VER ?= 1.2.3
 FNPACK     ?= $(CURDIR)/fnpack
 FNPACK_URL ?= https://static2.fnnas.com/fnpack/fnpack-$(FNPACK_VER)-linux-amd64
 
-ARCHS      := amd64:x86_64 arm64:aarch64
+# goarch:二进制后缀:fnOS platform
+ARCHS      := amd64:x86_64:x86 arm64:aarch64:arm
 GOFLAGS    := -trimpath
 LDFLAGS    := -s -w
 
@@ -29,10 +31,10 @@ LDFLAGS    := -s -w
 help: ## 显示可用命令
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-8s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: ## 交叉编译 x86_64 + aarch64 两个架构到打包目录（platform = all）
+build: ## 交叉编译 x86_64 + aarch64 两个架构到打包目录
 	@mkdir -p $(BINDIR)
 	@for pair in $(ARCHS); do \
-		arch=$${pair%%:*}; suffix=$${pair##*:}; \
+		arch=$${pair%%:*}; rest=$${pair#*:}; suffix=$${rest%%:*}; \
 		echo ">> $(APP) v$(VERSION)  linux/$$arch -> planeduel-server-$$suffix"; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch \
 			go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $(BINDIR)/planeduel-server-$$suffix ./cmd/server || exit 1; \
@@ -71,15 +73,27 @@ fnpack: ## 下载 fnpack 打包工具
 		chmod +x "$(FNPACK)"; \
 	fi
 
-pack: build fnpack ## 打包成 fnOS 安装包 .fpk
-	@echo ">> 打包 v$(VERSION) ($(PLATFORM))"
-	@# Windows 上打出来的包容易丢可执行位，这里统一补上
-	@chmod +x $(PKGDIR)/cmd/* $(BINDIR)/$(APP)-server-* 2>/dev/null || true
-	@cd $(PKGDIR) && "$(FNPACK)" build
-	@mv $(PKGDIR)/$(APP).fpk $(OUT)
-	@cd dist && (sha256sum $(notdir $(OUT)) > $(notdir $(OUT)).sha256 2>/dev/null || \
-		shasum -a 256 $(notdir $(OUT)) > $(notdir $(OUT)).sha256 2>/dev/null || true)
-	@ls -lh $(OUT)
+pack: build fnpack ## 打包成两个 fnOS 安装包（x86 / arm 各一个）
+	@set -e; \
+	mkdir -p dist/build; \
+	for pair in $(ARCHS); do \
+		_goarch=$${pair%%:*}; _rest=$${pair#*:}; _suffix=$${_rest%%:*}; _plat=$${_rest##*:}; \
+		_stage=dist/build/$(APP)-$$_plat; \
+		echo ">> 打包 $$_plat（linux/$$_goarch，二进制 planeduel-server-$$_suffix）"; \
+		rm -rf "$$_stage"; \
+		cp -R $(PKGDIR) "$$_stage"; \
+		rm -f "$$_stage"/*.fpk "$$_stage"/app/$(APP)/$(APP)-server-*; \
+		cp $(BINDIR)/$(APP)-server-$$_suffix "$$_stage"/app/$(APP)/; \
+		sed -i "s/^platform[[:space:]]*=.*/platform              = $$_plat/" "$$_stage"/manifest; \
+		chmod +x "$$_stage"/cmd/* "$$_stage"/app/$(APP)/$(APP)-server-$$_suffix; \
+		( cd "$$_stage" && "$(FNPACK)" build ); \
+		_out=dist/$(APP)_$$_plat_v$(VERSION).fpk; \
+		mv "$$_stage"/*.fpk "$$_out"; \
+		( cd dist && (sha256sum "$$(basename "$$_out")" > "$$(basename "$$_out").sha256" 2>/dev/null || \
+			shasum -a 256 "$$(basename "$$_out")" > "$$(basename "$$_out").sha256" 2>/dev/null || true) ); \
+	done
+	@ls -lh dist/*.fpk dist/*.sha256
+	@echo ">> x86 包给 AMD / Intel 机型，arm 包给 ARM64 机型"
 
 all: test pack ## 测试 + 打包
 
@@ -92,5 +106,5 @@ docker: ## 本地构建容器镜像（需要 docker）
 	docker build -t $(APP):$(VERSION) --build-arg VERSION=v$(VERSION) .
 
 clean: ## 清理构建产物
-	@rm -rf bin dist/*.fpk dist/*.sha256 dist/pkg.tar.gz $(BINPREFIX)-* dist/pkg/$(APP)/app/$(APP)/$(APP)-server $(FNPACK)
+	@rm -rf bin dist/build dist/*.fpk dist/*.sha256 dist/pkg.tar.gz $(BINPREFIX)-* dist/pkg/$(APP)/app/$(APP)/$(APP)-server $(FNPACK)
 	@echo ">> 已清理"

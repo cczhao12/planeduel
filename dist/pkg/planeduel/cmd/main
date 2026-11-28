@@ -50,8 +50,14 @@ start_process() {
         return 1
     fi
     if [ ! -x "${BIN}" ]; then
-        log_msg "ERROR: binary not executable: ${BIN}"
-        echo "服务程序缺失或不可执行：${BIN}" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+        log_msg "ERROR: binary not executable: ${BIN} (arch=$(uname -m))"
+        # 装错架构的包：说清楚是架构不匹配，别让人以为是文件损坏
+        if ls "${DEST}/planeduel/planeduel-server-"* >/dev/null 2>&1; then
+            echo "安装包与当前 CPU 架构不匹配（当前 $(uname -m)）：请下载对应架构的安装包（x86 或 arm）重新安装。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+            log_msg "ERROR: arch mismatch, need planeduel-server-${ARCH_SUFFIX}"
+        else
+            echo "服务程序缺失或不可执行：${BIN}" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+        fi
         return 1
     fi
 

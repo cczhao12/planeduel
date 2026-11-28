@@ -90,7 +90,13 @@ function send(obj) {
 let reconnectTimer = null;
 let reconnectTick = null;
 let reconnectAttempt = 0;
-const RECONNECT_WAIT = 10; // 秒
+let lastPongAt = 0;          // 最近一次收到 pong 的时间：判断"僵尸连接"
+let roomGuardTimer = null;   // 重连后等房间状态的兜底计时
+let lastWakeAt = 0;          // 前后台事件会连着来，避免重复探测
+const RECONNECT_WAIT = 4;    // 秒，断线后多久重试
+const ROOM_GUARD_MS = 4000;  // 重连后这么久还没收到房间状态，就当这局已经没了
+
+function wsAlive() { return !!ws && ws.readyState === 1; }
 
 function stopReconnect() {
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -127,46 +133,175 @@ function scheduleReconnect() {
 
   reconnectTimer = setTimeout(() => {
     stopReconnect();
-    connectWS();
+    // 连续失败两次，可能是服务端重启把会话弄丢了（登录态在内存里）：
+    // 先换一张门票再连，别拿着旧 token 无限重试。
+    if (reconnectAttempt >= 2) {
+      refreshSessionToken().finally(() => connectWS());
+    } else {
+      connectWS();
+    }
   }, RECONNECT_WAIT * 1000);
 }
 
-function connectWS() {
+// refreshSessionToken 重新领一个会话（服务端重启 / 会话过期后自救）。
+// 拿不到就保持原样，下一轮重连继续试。
+let refreshingSession = false;
+async function refreshSessionToken() {
+  if (refreshingSession) return;
+  refreshingSession = true;
+  try {
+    const s = await call('session');
+    if (s && s.authenticated) {
+      // 会话还有效：只同步 token（服务端可能换过 cookie），绝不换身份
+      if (s.token && s.token !== SID) setSID(s.token);
+      return;
+    }
+    if (s && s.channel !== 'gateway') {
+      // 独立端口/本机入口：重新领一个游客昵称，身份变了也没关系（这局本来就没了）
+      const g = await call('session', { method: 'POST', body: JSON.stringify({ nick: '' }) });
+      if (g && g.token) {
+        setSID(g.token);
+        state.nick = g.nick;
+        const input = $('nick');
+        if (input) input.value = g.nick;
+      }
+    }
+  } catch (e) {
+    /* 网络还没恢复，下一轮重试 */
+  } finally {
+    refreshingSession = false;
+  }
+}
+
+// connectWS 建连接。force=true 时先掐掉旧连接（切后台回来常见的"僵尸连接"）
+function connectWS(force) {
   if (!state.nick && !SID) {
     setConn('未登录，无法连接', false);
     return;
   }
+  // 已经在连 / 已经连上就别重复建：focus、visibilitychange、online 可能同时触发
+  if (!force && ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  if (ws) {
+    // 主动换连接：先摘掉回调，否则旧连接的 onclose 会再排一次重连，把新连接踢掉
+    try {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onclose = null;
+      ws.close();
+    } catch (e) { /* 忽略 */ }
+    ws = null;
+  }
   stopReconnect();
   setConn('正在连接…', false);
+
+  let sock;
   try {
-    ws = new WebSocket(wsURL());
+    sock = new WebSocket(wsURL());
   } catch (e) {
     scheduleReconnect();
     return;
   }
-  ws.onopen = () => {
+  ws = sock;
+
+  sock.onopen = () => {
+    if (ws !== sock) return;
     reconnectAttempt = 0;
+    lastPongAt = Date.now();
     stopReconnect();
     const btn = $('reconnect');
     if (btn) btn.hidden = true;
     setConn('已连接', true);
     send({ t: 'players' });
+    watchRoomAfterReconnect();
   };
-  ws.onmessage = (e) => {
+  sock.onmessage = (e) => {
+    if (ws !== sock) return;
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
     handleWS(msg);
   };
-  ws.onclose = () => {
+  sock.onclose = () => {
+    if (ws !== sock) return; // 旧连接的回调，忽略
     clearInterval(heartbeat);
     scheduleReconnect();
   };
+
   clearInterval(heartbeat);
-  heartbeat = setInterval(() => send({ t: 'ping' }), 25000);
+  heartbeat = setInterval(() => {
+    if (!wsAlive()) return;
+    // 60 秒一个 pong 都没收到：连接已经死了（锁屏/切网/后台被掐），主动换一条
+    if (lastPongAt && Date.now() - lastPongAt > 60000) {
+      forceReconnect();
+      return;
+    }
+    send({ t: 'ping' });
+  }, 25000);
+}
+
+// 重连成功后服务端会立刻把房间状态推回来（断线接管座位）。
+// 4 秒还没来，说明这局已经结束或被回收（离开太久 / 服务重启），别让玩家对着残局发呆。
+function watchRoomAfterReconnect() {
+  clearTimeout(roomGuardTimer);
+  if (!state.room) return;
+  roomGuardTimer = setTimeout(() => {
+    if (!state.room) return;
+    state.room = null;
+    state.spectate = null;
+    $('log').className = 'log err';
+    $('log').textContent = '这局已经结束或房间已不存在（离开太久 / 服务重启），已回到大厅。';
+    render();
+  }, ROOM_GUARD_MS);
+}
+
+function forceReconnect() {
+  if (state.noReconnect) return;
+  stopReconnect();
+  connectWS(true);
+}
+
+// wakeUp 处理"从后台回来"：不等倒计时，立刻确认连接还活着。
+// 手机上切出去回微信，系统经常悄悄掐掉 WebSocket，但页面还停在「已连接」。
+function wakeUp() {
+  if (typeof document !== 'undefined' && document.visibilityState &&
+      document.visibilityState !== 'visible') return;
+  if (state.noReconnect) return; // 被顶号：等玩家自己点「立即重连」
+  if (!state.nick && !SID) return;
+
+  const now = Date.now();
+  if (now - lastWakeAt < 1500) return; // 几个事件连着来，只探一次
+  lastWakeAt = now;
+
+  if (!wsAlive()) {
+    reconnectAttempt = 0;
+    connectWS();
+    return;
+  }
+  // 看着还连着，但可能是"僵尸连接"：发个 ping，2 秒没回音就当断了
+  const at = now;
+  send({ t: 'ping' });
+  setTimeout(() => {
+    if (!wsAlive() || lastPongAt >= at) return;
+    forceReconnect();
+  }, 2000);
+}
+
+// 页面回到前台 / 网络恢复 / 从往返缓存恢复：都立刻检查一次连接
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') wakeUp();
+  });
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('pageshow', (e) => { if (e && e.persisted) wakeUp(); });
+  window.addEventListener('online', () => wakeUp());
+  window.addEventListener('focus', () => { if (!wsAlive()) wakeUp(); });
 }
 
 function handleWS(msg) {
   switch (msg.t) {
+    case 'pong':
+      lastPongAt = Date.now();
+      break;
     case 'players':
       state.players = msg.list || [];
       renderPlayers();
@@ -186,6 +321,7 @@ function handleWS(msg) {
       $('log').textContent = `邀请 ${msg.to} 已超时`;
       break;
     case 'room':
+      clearTimeout(roomGuardTimer); // 重连后房间状态回来了，取消"这局没了"的兜底
       state.room = msg.room;
       state.solo = null;
       $('invite-modal').hidden = true;
@@ -708,7 +844,7 @@ $('reconnect').addEventListener('click', () => {
   reconnectAttempt = 0;
   state.noReconnect = false; // 手动夺回后恢复正常自动重连
   stopReconnect();
-  connectWS();
+  connectWS(true);
 });
 
 $('spec-leave').addEventListener('click', () => send({ t: 'room.leave' }));

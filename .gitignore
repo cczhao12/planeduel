@@ -2,6 +2,8 @@
 bin/
 *.exe
 dist/*.fpk
+dist/*.sha256
+dist/build/
 dist/pkg.tar.gz
 dist/pkg/planeduel/app/planeduel/planeduel-server
 dist/pkg/planeduel/planeduel.fpk
