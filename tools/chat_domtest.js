@@ -217,5 +217,15 @@ runCase('换一局自动清空聊天记录', () => {
     '上一局的消息不该带到新局');
 });
 
+runCase('开局掷骰子：布阵阶段不演，进入对局时显示先手', () => {
+  run("hideDice(); state.spectate=null; state.room={id:'d1',me:0,names:['楠哥','阿伟'],state:'placing'}; handleWS({t:'room', room:state.room});");
+  eq($('dice').hidden, true, '布阵阶段不该演骰子');
+  run("handleWS({t:'room', room:{id:'d1',me:0,names:['楠哥','阿伟'],state:'playing',turn:1}});");
+  eq($('dice').hidden, false, '进入对局应演骰子');
+  eq($('dice-result').textContent, '阿伟 先手', '应显示先手是谁');
+  run("handleWS({t:'room.left'});");
+  eq($('dice').hidden, true, '离房应收起');
+});
+
 console.log(fails === 0 ? '\n对局聊天逻辑全部通过' : `\n${fails} 项失败`);
 process.exit(fails === 0 ? 0 : 1);

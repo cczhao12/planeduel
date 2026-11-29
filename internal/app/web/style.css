@@ -330,7 +330,7 @@ button.wide { width: 100%; }
    "减少动画"就会只显示静态红光，看起来等于"不闪"。这是回合提示，必须闪。 */
 .board.live {
   border-color: #f2542d;
-  animation: turnGlow .95s ease-in-out infinite;
+  animation: turnGlow 1.6s ease-in-out infinite;
   cursor: crosshair;
 }
 @keyframes turnGlow {
@@ -400,7 +400,7 @@ button.wide { width: 100%; }
 /* ---------------- 别人发言时的浮出气泡 ----------------
    压在布阵图上方 4 秒：手机上不用往下翻到聊天框也能第一时间注意到。 */
 .chat-pop {
-  position: absolute; left: 50%; top: 2px; z-index: 6;
+  position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 6;
   max-width: min(94%, 420px);
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
   padding: 7px 11px; border-radius: 12px;
@@ -608,6 +608,41 @@ code {
 .modal-text { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; }
 .modal-actions { margin: 0; }
 .modal-actions button { flex: 1; }
+
+/* ---------------- 开局掷骰子 ---------------- */
+.dice {
+  position: fixed; inset: 0; z-index: 75;
+  display: grid; place-items: center; padding: 24px;
+  background: rgba(18, 26, 40, .42);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  animation: fade .16s ease-out;
+}
+.dice[hidden] { display: none; }
+.dice-card {
+  min-width: 230px; padding: 24px 28px; border-radius: 18px;
+  background: #fff; text-align: center;
+  box-shadow: 0 24px 60px rgba(15, 20, 30, .32);
+  animation: rise .18s ease-out;
+}
+.dice-cube {
+  width: 54px; height: 54px; margin: 0 auto 12px;
+  display: grid; place-items: center;
+  background: linear-gradient(180deg, #fff, #eef3ff);
+  border: 2px solid var(--brand); border-radius: 12px;
+  color: var(--brand); font: 800 28px/1 Arial, sans-serif;
+  animation: diceSpin .9s ease-in-out;
+}
+@keyframes diceSpin {
+  0%   { transform: rotate(0) scale(.9); }
+  50%  { transform: rotate(180deg) scale(1.08); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+.dice-title { margin: 0; font-size: 13px; color: #6b7280; }
+.dice-result {
+  margin: 8px 0 0; font-size: 18px; font-weight: 800; color: #1f2937;
+  opacity: 0; animation: diceReveal .35s ease-out .85s forwards;
+}
+@keyframes diceReveal { to { opacity: 1; } }
 
 /* ---------------- 断线遮罩 ----------------
    手机切后台再回来，连接经常已经没了。整屏毛玻璃 + 一个大按钮：

@@ -907,9 +907,16 @@ func (h *Hub) startMatch(r *Room) {
 			break
 		}
 	}
+	// 掷骰子争先手：用 crypto/rand 取一位，不和 h.rng 的并发使用打架。
+	// 结果就是 room.turn，前端不需要新字段、也不需要多一条消息。
+	var coin [1]byte
+	first := 0
+	if _, err := crand.Read(coin[:]); err == nil && coin[0]&1 == 1 {
+		first = 1
+	}
 	var m *game.Match
 	if err == nil {
-		m, err = game.NewMatch(r.Rules, boards[0], boards[1], 0)
+		m, err = game.NewMatch(r.Rules, boards[0], boards[1], first)
 	}
 	if err == nil {
 		r.m = m

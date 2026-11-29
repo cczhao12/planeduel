@@ -384,14 +384,18 @@ function handleWS(msg) {
     case 'invite.expired':
       $('log').textContent = `邀请 ${msg.to} 已超时`;
       break;
-    case 'room':
+    case 'room': {
+      const was = state.room && state.room.state;
       clearTimeout(roomGuardTimer); // 重连后房间状态回来了，取消"这局没了"的兜底
       state.room = msg.room;
       state.solo = null;
       $('invite-modal').hidden = true;
       if (msg.room && msg.room.state === 'placing') adoptPlacing(msg.room);
       render();
+      // 从布阵进入对局的那一帧演一次骰子；刷新/重连直接看到对局时不演
+      if (msg.room && msg.room.state === 'playing' && was !== 'playing') playDice(msg.room.turn);
       break;
+    }
     case 'spectate':
       state.spectate = msg.spectate;
       state.room = null;
@@ -401,6 +405,7 @@ function handleWS(msg) {
     case 'room.left':
       state.room = null;
       state.spectate = null;
+      hideDice();
       render();
       break;
     case 'timeout':
@@ -437,6 +442,33 @@ function handleWS(msg) {
     default:
       break;
   }
+}
+
+// ---------------------------------------------------------------- 掷骰子
+// 服务端开局时随机选先手，结果就在 room.turn：这里只负责把结果演出来，
+// 不新增消息、不新增字段。
+let diceTimer = null;
+
+function playDice(first) {
+  const box = $('dice');
+  if (!box) return;
+  clearTimeout(diceTimer);
+  box.hidden = false;
+  const result = $('dice-result');
+  const names = state.room && state.room.names;
+  if (result) {
+    result.textContent = names && names[first]
+      ? `${names[first]} 先手`
+      : (first === 0 ? '甲方先手' : '乙方先手');
+  }
+  diceTimer = setTimeout(() => { box.hidden = true; }, 1700);
+}
+
+function hideDice() {
+  clearTimeout(diceTimer);
+  diceTimer = null;
+  const box = $('dice');
+  if (box) box.hidden = true;
 }
 
 // ---------------------------------------------------------------- 对局聊天

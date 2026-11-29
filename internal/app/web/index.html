@@ -67,12 +67,12 @@
     <div class="sheets">
       <div class="grid-wrap"><div class="board" id="board-mine"></div></div>
       <div class="grid-col">
-        <!-- 别人发言时在敌情图上方弹一下：视线本来就在这儿，不用往下翻 -->
-        <div class="chat-pop" id="chat-pop" role="status" aria-live="polite" hidden>
-          <div class="chat-pop-who" id="chat-pop-who"></div>
-          <div class="chat-pop-text" id="chat-pop-text"></div>
-        </div>
         <div class="board-layer">
+          <!-- 别人发言时弹在敌情图外面（上方），不盖住棋盘：视线本来就在这儿 -->
+          <div class="chat-pop" id="chat-pop" role="status" aria-live="polite" hidden>
+            <div class="chat-pop-who" id="chat-pop-who"></div>
+            <div class="chat-pop-text" id="chat-pop-text"></div>
+          </div>
           <div class="board" id="board-enemy"></div>
           <canvas class="ink" id="ink-enemy" aria-hidden="true"></canvas>
         </div>
@@ -232,6 +232,15 @@
       <button id="invite-accept" class="primary">接受</button>
       <button id="invite-decline" class="ghost">拒绝</button>
     </div>
+  </div>
+</div>
+
+<!-- 开局掷骰子：结果直接取 room.turn，不新增消息 -->
+<div class="dice" id="dice" hidden>
+  <div class="dice-card">
+    <div class="dice-cube" aria-hidden="true">?</div>
+    <p class="dice-title">掷骰子 · 争先手</p>
+    <p class="dice-result" id="dice-result"></p>
   </div>
 </div>
 
