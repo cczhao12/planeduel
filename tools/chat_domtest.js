@@ -186,6 +186,31 @@ runCase('同一个人连续发言只显示一次名字', () => {
   eq(rows[3].children.length, 2, '换回上一个人，也要重新显示名字');
 });
 
+runCase('别人发言：布阵图上方弹气泡，30 字截断', () => {
+  run("hideChatPop(); handleWS({t:'chat',by:1,name:'乙',text:'  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十  '});");
+  eq($('chat-pop').hidden, false, '应弹出气泡');
+  eq($('chat-pop-who').textContent, '乙', '应显示说话人');
+  eq([...$('chat-pop-text').textContent].length, 31, '30 字 + 省略号');
+});
+
+runCase('自己发言不弹；观战发言带标记', () => {
+  run("hideChatPop(); handleWS({t:'chat',by:0,name:'甲',text:'我自己说的'});");
+  eq($('chat-pop').hidden, true, '自己的消息不弹');
+  run("handleWS({t:'chat',by:-1,name:'老李',text:'围观一下'});");
+  eq($('chat-pop').hidden, false, '观战消息应弹');
+  assert($('chat-pop').classList.contains('spec'), '应带 spec 标记');
+  assert(/观战/.test($('chat-pop-who').textContent), '说话人应标观战');
+});
+
+runCase('屏蔽时不弹气泡，换局收起气泡', () => {
+  run("setChatMute(true); hideChatPop(); handleWS({t:'chat',by:1,name:'乙',text:'被屏蔽的话'});");
+  eq($('chat-pop').hidden, true, '屏蔽后不弹');
+  run("setChatMute(false); handleWS({t:'chat',by:1,name:'乙',text:'又说话了'});");
+  eq($('chat-pop').hidden, false, '取消屏蔽后应弹');
+  run("state.room={id:'r9',me:0,names:['甲','乙'],state:'playing'}; syncChatContext();");
+  eq($('chat-pop').hidden, true, '换局应收起气泡');
+});
+
 runCase('换一局自动清空聊天记录', () => {
   run("state.room={id:'r2',me:1,names:['甲','乙'],state:'playing'}; syncChatContext();");
   assert(!entries().some((e) => e.children.length && e.children[1].textContent === '围观'),

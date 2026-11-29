@@ -65,7 +65,14 @@
     </div>
 
     <div class="sheets">
-      <div class="grid-wrap"><div class="board" id="board-mine"></div></div>
+      <div class="grid-wrap">
+        <div class="board" id="board-mine"></div>
+        <!-- 别人发言时在布阵图上方弹一下，手机上不用翻到下面也能立刻看到 -->
+        <div class="chat-pop" id="chat-pop" role="status" aria-live="polite" hidden>
+          <span class="chat-pop-who" id="chat-pop-who"></span>
+          <span class="chat-pop-text" id="chat-pop-text"></span>
+        </div>
+      </div>
       <div class="grid-col">
         <div class="board-layer">
           <div class="board" id="board-enemy"></div>

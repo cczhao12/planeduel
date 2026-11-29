@@ -456,12 +456,14 @@ function chatKeyOf() {
 function syncChatContext() {
   const box = $('chat');
   if (box) box.hidden = !chatVisible();
+  if (!chatVisible()) hideChatPop();
   const mute = $('chat-mute');
   if (mute) mute.hidden = !state.room; // 观战没有"对手"可屏蔽
   const key = chatKeyOf();
   if (key === state.chatKey) return;
   state.chatKey = key;
   state.chat = [];
+  hideChatPop();
   renderChat();
 }
 
@@ -504,17 +506,53 @@ function renderChat() {
   list.scrollTop = list.scrollHeight;
 }
 
+// 别人说话时在布阵图上弹一下：4 秒自动收起，不接收点击，不挡操作。
+let chatPopTimer = null;
+let chatPopOutTimer = null;
+
+function hideChatPop() {
+  clearTimeout(chatPopTimer);
+  clearTimeout(chatPopOutTimer);
+  chatPopTimer = null;
+  chatPopOutTimer = null;
+  const pop = $('chat-pop');
+  if (pop) { pop.hidden = true; pop.classList.remove('out'); }
+}
+
+function showChatPop(m) {
+  const pop = $('chat-pop');
+  if (!pop || !chatVisible()) return;
+  hideChatPop();
+  const who = $('chat-pop-who');
+  const text = $('chat-pop-text');
+  if (who) who.textContent = m.by < 0 ? (m.name || '观战') + ' · 观战' : (m.name || '对手');
+  if (text) {
+    const s = String(m.text || '').replace(/\s+/g, ' ').trim();
+    text.textContent = s.length > 30 ? s.slice(0, 30) + '…' : s;
+  }
+  pop.classList.toggle('spec', m.by < 0);
+  pop.hidden = false;
+  void pop.offsetWidth; // 强制回流，让出现动画每次都从头播
+  chatPopTimer = setTimeout(() => {
+    pop.classList.add('out');
+    chatPopOutTimer = setTimeout(() => { pop.hidden = true; pop.classList.remove('out'); }, 220);
+  }, 4000);
+}
+
 function onChat(m) {
   if (!m || typeof m.text !== 'string') return;
   const by = typeof m.by === 'number' ? m.by : -1;
-  state.chat.push({
+  const item = {
     name: String(m.name || ''),
     text: m.text.slice(0, 120),
     by,
     me: !!state.nick && m.name === state.nick, // 昵称在 hub 里唯一，用它判断"是不是我"
-  });
+  };
+  state.chat.push(item);
   if (state.chat.length > CHAT_KEEP) state.chat.shift();
   renderChat();
+  // 只弹别人的消息；自己发的和被屏蔽的不弹，免得自己干扰自己
+  if (!item.me && !chatMuted(item)) showChatPop(item);
 }
 
 function sendChat() {
