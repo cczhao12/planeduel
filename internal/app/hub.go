@@ -79,6 +79,7 @@ type Room struct {
 	m         *game.Match
 	turnLimit time.Duration // 每回合时限（3 或 5 分钟），每次换手重新计时
 	state     string        // waiting / placing / playing / done
+	dice      [2]int        // 开局掷出的点数（0/1 号位各一个）
 	placed        [2][]game.Placement // 每方已确认的布阵（服务端权威）
 	ready         [2]bool             // 每方是否已按「开始」（按下后布阵锁定）
 	placeDeadline time.Time           // 布阵阶段倒计时
@@ -94,16 +95,24 @@ type Hub struct {
 	invites map[string]*invite
 	store   *SessionStore
 	rng     *rand.Rand
-	firstFn func() int // 掷骰子决定先手；默认随机，单测里可固定成 0
+	diceFn  func() (int, int) // 掷骰子：返回 0/1 号位的点数；默认随机，单测可固定
 }
 
-// randomFirst 用 crypto/rand 取一位，不和 h.rng 的并发使用打架。
-func randomFirst() int {
-	var coin [1]byte
-	if _, err := crand.Read(coin[:]); err == nil && coin[0]&1 == 1 {
-		return 1
+// randomDice 用 crypto/rand 掷两颗骰子（1~6），点数大的先手；平局重掷。
+func randomDice() (int, int) {
+	roll := func() int {
+		var b [1]byte
+		if _, err := crand.Read(b[:]); err != nil {
+			return 1
+		}
+		return int(b[0]%6) + 1
 	}
-	return 0
+	for {
+		a, b := roll(), roll()
+		if a != b {
+			return a, b
+		}
+	}
 }
 
 func NewHub(store *SessionStore, seed int64) *Hub {
@@ -113,7 +122,7 @@ func NewHub(store *SessionStore, seed int64) *Hub {
 		invites: map[string]*invite{},
 		store:   store,
 		rng:     rand.New(rand.NewSource(seed)),
-		firstFn: randomFirst,
+		diceFn:  randomDice,
 	}
 }
 
@@ -918,8 +927,14 @@ func (h *Hub) startMatch(r *Room) {
 			break
 		}
 	}
-	// 掷骰子争先手：结果就是 room.turn，前端不需要新字段、也不需要多一条消息。
-	first := h.firstFn()
+	// 掷骰子争先手：点数大的先手，平局在服务端重掷（玩家看不到）。
+	// 结果就是 room.turn，点数随原有 room 消息一起下发，不多发一条。
+	d0, d1 := h.diceFn()
+	first := 0
+	if d1 > d0 {
+		first = 1
+	}
+	r.dice = [2]int{d0, d1}
 	var m *game.Match
 	if err == nil {
 		m, err = game.NewMatch(r.Rules, boards[0], boards[1], first)
@@ -980,6 +995,10 @@ type roomView struct {
 	OppReady        bool             `json:"opp_ready"`                   // 对手是否已按「开始」
 	PlaceDeadlineMS int64            `json:"place_deadline_ms,omitempty"` // 布阵倒计时
 
+	// 开局掷骰子（开局动画用，按视角给点数）
+	MyDice  int `json:"my_dice,omitempty"`
+	OppDice int `json:"opp_dice,omitempty"`
+
 	// 亮牌：只有对局结束后才有值，对局中永远为空（不能提前泄露布阵）
 	OppPlanes []planeView `json:"opp_planes,omitempty"`
 }
@@ -1005,6 +1024,9 @@ func (h *Hub) sendRoom(r *Room, c *Client) {
 		ContinueOnHit: r.Rules.ContinueOnHit,
 		MyCells: []string{}, MyMarks: []mark{}, EnemyMarks: []mark{},
 		Placed: r.placed[me], MyReady: r.ready[me], OppReady: r.ready[1-me],
+	}
+	if r.dice[0] > 0 {
+		v.MyDice, v.OppDice = r.dice[me], r.dice[1-me]
 	}
 	if !r.deadline.IsZero() {
 		v.DeadlineMS = r.deadline.UnixMilli()

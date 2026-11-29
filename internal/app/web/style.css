@@ -630,7 +630,7 @@ code {
   background: linear-gradient(180deg, #fff, #eef3ff);
   border: 2px solid var(--brand); border-radius: 12px;
   color: var(--brand); font: 800 28px/1 Arial, sans-serif;
-  animation: diceSpin .9s ease-in-out;
+  animation: diceSpin 1.2s ease-in-out;
 }
 @keyframes diceSpin {
   0%   { transform: rotate(0) scale(.9); }
@@ -639,8 +639,12 @@ code {
 }
 .dice-title { margin: 0; font-size: 13px; color: #6b7280; }
 .dice-result {
-  margin: 8px 0 0; font-size: 18px; font-weight: 800; color: #1f2937;
-  opacity: 0; animation: diceReveal .35s ease-out .85s forwards;
+  margin: 10px 0 0; font-size: 15px; font-weight: 700; color: #4b5563;
+  opacity: 0; animation: diceReveal .35s ease-out 1.2s forwards;
+}
+.dice-winner {
+  margin: 6px 0 0; font-size: 19px; font-weight: 800; color: #1f2937;
+  opacity: 0; animation: diceReveal .4s ease-out 1.9s forwards;
 }
 @keyframes diceReveal { to { opacity: 1; } }
 

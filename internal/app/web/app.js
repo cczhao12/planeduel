@@ -393,7 +393,7 @@ function handleWS(msg) {
       if (msg.room && msg.room.state === 'placing') adoptPlacing(msg.room);
       render();
       // 从布阵进入对局的那一帧演一次骰子；刷新/重连直接看到对局时不演
-      if (msg.room && msg.room.state === 'playing' && was !== 'playing') playDice(msg.room.turn);
+      if (msg.room && msg.room.state === 'playing' && was !== 'playing') playDice(msg.room.turn, msg.room.my_dice || 0, msg.room.opp_dice || 0);
       break;
     }
     case 'spectate':
@@ -449,19 +449,26 @@ function handleWS(msg) {
 // 不新增消息、不新增字段。
 let diceTimer = null;
 
-function playDice(first) {
+function playDice(first, my, opp) {
   const box = $('dice');
   if (!box) return;
   clearTimeout(diceTimer);
   box.hidden = false;
   const result = $('dice-result');
+  const winner = $('dice-winner');
   const names = state.room && state.room.names;
+  // 点数由服务端按视角下发：1 秒内先看到"我方 X 点 · 对方 Y 点"，再看到谁先手
   if (result) {
-    result.textContent = names && names[first]
+    result.textContent = (my > 0 && opp > 0)
+      ? `我方 ${my} 点 · 对方 ${opp} 点`
+      : '';
+  }
+  if (winner) {
+    winner.textContent = names && names[first]
       ? `${names[first]} 先手`
       : (first === 0 ? '甲方先手' : '乙方先手');
   }
-  diceTimer = setTimeout(() => { box.hidden = true; }, 1700);
+  diceTimer = setTimeout(() => { box.hidden = true; }, 3000);
 }
 
 function hideDice() {
