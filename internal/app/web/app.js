@@ -468,7 +468,7 @@ function playDice(first, my, opp) {
       ? `${names[first]} 先手`
       : (first === 0 ? '甲方先手' : '乙方先手');
   }
-  diceTimer = setTimeout(() => { box.hidden = true; }, 3000);
+  diceTimer = setTimeout(() => { box.hidden = true; }, 4500); // 结果出来后再留 1.5 秒
 }
 
 function hideDice() {
