@@ -186,11 +186,11 @@ runCase('同一个人连续发言只显示一次名字', () => {
   eq(rows[3].children.length, 2, '换回上一个人，也要重新显示名字');
 });
 
-runCase('别人发言：布阵图上方弹气泡，30 字截断', () => {
-  run("hideChatPop(); handleWS({t:'chat',by:1,name:'乙',text:'  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十  '});");
+runCase('别人发言：敌情图上方弹气泡，60 字截断', () => {
+  run("hideChatPop(); handleWS({t:'chat',by:1,name:'乙',text:'  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十  '});");
   eq($('chat-pop').hidden, false, '应弹出气泡');
   eq($('chat-pop-who').textContent, '乙', '应显示说话人');
-  eq([...$('chat-pop-text').textContent].length, 31, '30 字 + 省略号');
+  eq([...$('chat-pop-text').textContent].length, 61, '60 字 + 省略号');
 });
 
 runCase('自己发言不弹；观战发言带标记', () => {

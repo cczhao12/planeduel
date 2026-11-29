@@ -292,7 +292,7 @@ button.wide { width: 100%; }
 
 .sheets { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
 .grid-wrap { position: relative; display: flex; justify-content: center; }
-.grid-col { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.grid-col { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
 
 /* 敌情图 + 划线画布：画布铺在棋盘上，只有划线模式才接收指针事件 */
 .board-layer { position: relative; display: inline-block; line-height: 0; }
@@ -325,31 +325,24 @@ button.wide { width: 100%; }
   touch-action: manipulation;
   transition: box-shadow .2s;
 }
-/* 轮到我出手：边框常亮鲜红 + 更快的呼吸光圈（原来太淡，手机上一不留神就错过） */
+/* 轮到我出手：边框常亮橙红 + 更快的呼吸光圈。
+   注意：不要再给 prefers-reduced-motion 写 animation:none —— 电脑上开了系统的
+   "减少动画"就会只显示静态红光，看起来等于"不闪"。这是回合提示，必须闪。 */
 .board.live {
-  border-color: #e5484d;
+  border-color: #f2542d;
   animation: turnGlow .95s ease-in-out infinite;
   cursor: crosshair;
 }
 @keyframes turnGlow {
   0%, 100% {
-    box-shadow: inset 0 0 0 1px rgba(229, 72, 77, .45),
-                0 0 0 3px rgba(229, 72, 77, .38),
-                0 0 12px 3px rgba(229, 72, 77, .32);
+    box-shadow: inset 0 0 0 1px rgba(242, 84, 45, .45),
+                0 0 0 3px rgba(242, 84, 45, .38),
+                0 0 12px 3px rgba(242, 84, 45, .32);
   }
   50% {
-    box-shadow: inset 0 0 0 1px rgba(229, 72, 77, .75),
-                0 0 0 9px rgba(229, 72, 77, .70),
-                0 0 30px 10px rgba(229, 72, 77, .52);
-  }
-}
-/* 系统开了"减少动态效果"：不闪，但保持一圈常亮的红色提示 */
-@media (prefers-reduced-motion: reduce) {
-  .board.live {
-    animation: none;
-    box-shadow: inset 0 0 0 1px rgba(229, 72, 77, .6),
-                0 0 0 6px rgba(229, 72, 77, .55),
-                0 0 20px 6px rgba(229, 72, 77, .42);
+    box-shadow: inset 0 0 0 1px rgba(242, 84, 45, .78),
+                0 0 0 9px rgba(242, 84, 45, .72),
+                0 0 30px 10px rgba(242, 84, 45, .55);
   }
 }
 
@@ -408,8 +401,8 @@ button.wide { width: 100%; }
    压在布阵图上方 4 秒：手机上不用往下翻到聊天框也能第一时间注意到。 */
 .chat-pop {
   position: absolute; left: 50%; top: 2px; z-index: 6;
-  max-width: min(92%, 420px);
-  display: inline-flex; align-items: center; gap: 7px;
+  max-width: min(94%, 420px);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
   padding: 7px 11px; border-radius: 12px;
   background: #fff; color: #2b3240;
   border: 1px solid #e2e7ef; box-shadow: 0 8px 24px rgba(15, 23, 42, .22);
@@ -436,7 +429,10 @@ button.wide { width: 100%; }
 }
 .chat-pop-who { flex: none; font-weight: 700; color: var(--brand); }
 .chat-pop.spec .chat-pop-who { color: #7b8494; }
-.chat-pop-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pop-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+}
 
 /* ---------------- 对局聊天 ----------------
    放在棋盘下面，不抢棋盘的地方；手机键盘弹起时浏览器会自动把输入框滚进视野，

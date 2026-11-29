@@ -528,7 +528,7 @@ function showChatPop(m) {
   if (who) who.textContent = m.by < 0 ? (m.name || '观战') + ' · 观战' : (m.name || '对手');
   if (text) {
     const s = String(m.text || '').replace(/\s+/g, ' ').trim();
-    text.textContent = s.length > 30 ? s.slice(0, 30) + '…' : s;
+    text.textContent = s.length > 60 ? s.slice(0, 60) + '…' : s;
   }
   pop.classList.toggle('spec', m.by < 0);
   pop.hidden = false;
