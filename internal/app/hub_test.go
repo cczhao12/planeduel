@@ -52,7 +52,9 @@ func (c *capture) countOf(t string) int {
 
 func newTestHub(t *testing.T) *Hub {
 	t.Helper()
-	return NewHub(NewSessionStore(time.Hour), 1)
+	h := NewHub(NewSessionStore(time.Hour), 1)
+	h.firstFn = func() int { return 0 } // 老用例默认甲先手；测随机性的用例自己改回来
+	return h
 }
 
 // join 模拟一个已登录的连接加入 hub。

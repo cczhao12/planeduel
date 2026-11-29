@@ -94,6 +94,16 @@ type Hub struct {
 	invites map[string]*invite
 	store   *SessionStore
 	rng     *rand.Rand
+	firstFn func() int // 掷骰子决定先手；默认随机，单测里可固定成 0
+}
+
+// randomFirst 用 crypto/rand 取一位，不和 h.rng 的并发使用打架。
+func randomFirst() int {
+	var coin [1]byte
+	if _, err := crand.Read(coin[:]); err == nil && coin[0]&1 == 1 {
+		return 1
+	}
+	return 0
 }
 
 func NewHub(store *SessionStore, seed int64) *Hub {
@@ -103,6 +113,7 @@ func NewHub(store *SessionStore, seed int64) *Hub {
 		invites: map[string]*invite{},
 		store:   store,
 		rng:     rand.New(rand.NewSource(seed)),
+		firstFn: randomFirst,
 	}
 }
 
@@ -907,13 +918,8 @@ func (h *Hub) startMatch(r *Room) {
 			break
 		}
 	}
-	// 掷骰子争先手：用 crypto/rand 取一位，不和 h.rng 的并发使用打架。
-	// 结果就是 room.turn，前端不需要新字段、也不需要多一条消息。
-	var coin [1]byte
-	first := 0
-	if _, err := crand.Read(coin[:]); err == nil && coin[0]&1 == 1 {
-		first = 1
-	}
+	// 掷骰子争先手：结果就是 room.turn，前端不需要新字段、也不需要多一条消息。
+	first := h.firstFn()
 	var m *game.Match
 	if err == nil {
 		m, err = game.NewMatch(r.Rules, boards[0], boards[1], first)

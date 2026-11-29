@@ -40,8 +40,15 @@ func TestSpectatorSeesOnlyPublicInfo(t *testing.T) {
 		t.Fatalf("开局时应尚无喊号记录，实际 %d", len(v.Shots))
 	}
 
-	// 打一发：观战者应该收到更新，且只有那一发的公开信息
-	doSend(h, a, map[string]any{"t": "shot", "cell": "A1"})
+	// 打一发：现在先手是随机的，让该轮到的人出手
+	room.mu.Lock()
+	turn := room.m.Turn()
+	room.mu.Unlock()
+	shooter := a
+	if turn == 1 {
+		shooter = b
+	}
+	doSend(h, shooter, map[string]any{"t": "shot", "cell": "A1"})
 	sp2, _ := capC.lastOf("spectate")
 	v2 := asSpectate(t, sp2)
 	if len(v2.Shots) != 1 || v2.Shots[0].Cell != "A1" {

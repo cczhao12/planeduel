@@ -8,6 +8,7 @@ func TestFirstPlayerIsRandom(t *testing.T) {
 	seen := map[int]int{}
 	for i := 0; i < 40; i++ {
 		h := newTestHub(t)
+		h.firstFn = randomFirst // 这一例要真的随机
 		a, capA := join(h, "甲")
 		b, capB := join(h, "乙")
 
