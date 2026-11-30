@@ -480,10 +480,8 @@ function openPhrases() {
       b.className = 'chat-phrase';
       b.textContent = text;
       b.addEventListener('click', () => {
-        const input = $('chat-input');
-        // 只填进输入框，不直接发：手滑也不会把嘲讽丢出去
-        if (input) { input.value = text; input.focus(); }
         closePhrases();
+        sendChat(text); // 点一下就发出去，不用再点「发送」
       });
       panel.appendChild(b);
     }
@@ -644,12 +642,13 @@ function onChat(m) {
   if (!item.me && !chatMuted(item)) showChatPop(item);
 }
 
-function sendChat() {
+function sendChat(text) {
   const input = $('chat-input');
   if (!input) return;
-  const text = (input.value || '').trim();
-  if (!text) return;
-  if (!send({ t: 'chat', text })) return; // 没连上就先留着草稿
+  // 传了 text 就是常用语直接发；不传就取输入框内容（回车/点发送）
+  const msg = (text === undefined ? (input.value || '') : text).trim();
+  if (!msg) return;
+  if (!send({ t: 'chat', text: msg })) return; // 没连上就先留着草稿
   input.value = '';
 }
 

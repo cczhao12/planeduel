@@ -234,8 +234,8 @@ runCase('常用语：11 条，按对局节奏排列', () => {
   eq(run('PHRASES[PHRASES.length-1]'), '不要走，决战到天明！', '最后一条应是收尾挑衅');
 });
 
-runCase('点箭头展开、点短语只填入输入框', () => {
-  run('closePhrases();');
+runCase('点箭头展开、点短语直接发送', () => {
+  run('closePhrases(); globalThis.__sent = []; ws = { readyState: 1, send: (d) => globalThis.__sent.push(d) };');
   const btn = run("$('chat-phrases-btn')");
   btn.fire('click');
   const panel = run("$('chat-phrases')");
@@ -245,7 +245,10 @@ runCase('点箭头展开、点短语只填入输入框', () => {
   const input = run("$('chat-input')");
   input.value = '旧内容';
   panel.children[0].fire('click');
-  eq(input.value, '王牌飞行员申请出战！', '点短语应填入输入框');
+  const got = vm.runInContext('globalThis.__sent', ctx);
+  eq(got.length, 1, '点短语应直接发出一条消息');
+  eq(JSON.parse(got[0]).text, '王牌飞行员申请出战！', '应发送短语内容');
+  eq(input.value, '', '发完应清空输入框');
   eq(panel.hidden, true, '点完应收起面板');
 
   btn.fire('click');
