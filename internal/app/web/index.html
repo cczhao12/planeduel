@@ -98,8 +98,11 @@
         <p class="chat-empty" id="chat-empty">还没有人说话</p>
       </div>
       <form class="chat-form" id="chat-form" autocomplete="off">
+        <button id="chat-phrases-btn" class="chat-phrases-btn" type="button"
+                aria-expanded="false" title="常用语">常用语 ▾</button>
         <input id="chat-input" maxlength="120" placeholder="说点什么…（回车发送）" aria-label="聊天内容">
         <button class="primary chat-send" type="submit" id="chat-send">发送</button>
+        <div class="chat-phrases" id="chat-phrases" hidden></div>
       </form>
     </div>
   </section>

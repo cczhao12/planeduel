@@ -228,5 +228,31 @@ runCase('开局掷骰子：布阵阶段不演，进入对局时显示先手', ()
   eq($('dice').hidden, true, '离房应收起');
 });
 
+runCase('常用语：11 条，按对局节奏排列', () => {
+  assert(run('PHRASES.length') === 11, '应有 11 条常用语');
+  eq(run('PHRASES[0]'), '王牌飞行员申请出战！', '第一条应是开局亮相');
+  eq(run('PHRASES[PHRASES.length-1]'), '不要走，决战到天明！', '最后一条应是收尾挑衅');
+});
+
+runCase('点箭头展开、点短语只填入输入框', () => {
+  run('closePhrases();');
+  const btn = run("$('chat-phrases-btn')");
+  btn.fire('click');
+  const panel = run("$('chat-phrases')");
+  eq(panel.hidden, false, '应展开面板');
+  eq(panel.children.length, 11, '应有 11 个短语按钮');
+  eq(panel.children[0].textContent, '王牌飞行员申请出战！', '短语顺序不对');
+  const input = run("$('chat-input')");
+  input.value = '旧内容';
+  panel.children[0].fire('click');
+  eq(input.value, '王牌飞行员申请出战！', '点短语应填入输入框');
+  eq(panel.hidden, true, '点完应收起面板');
+
+  btn.fire('click');
+  eq(panel.hidden, false, '再点箭头应重新展开');
+  btn.fire('click');
+  eq(panel.hidden, true, '第三次点击应收起');
+});
+
 console.log(fails === 0 ? '\n对局聊天逻辑全部通过' : `\n${fails} 项失败`);
 process.exit(fails === 0 ? 0 : 1);

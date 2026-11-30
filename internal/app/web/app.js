@@ -444,6 +444,56 @@ function handleWS(msg) {
   }
 }
 
+// ---------------------------------------------------------------- 常用语
+// 按对局节奏排：开局亮相 → 布阵嘲讽 → 催促/思考 → 交火嘲讽 → 收尾挑衅
+const PHRASES = [
+  '王牌飞行员申请出战！',
+  '你这布阵，像极了我第一次玩',
+  '你这飞机是租来的吧？',
+  '搞快点，搞快点！',
+  '让我想想',
+  '打不中，根本打不中～',
+  '就这？就这？',
+  '你有点东西',
+  '敌方飞机已阵亡，请节哀',
+  '给阿姨倒一杯卡布奇诺',
+  '不要走，决战到天明！',
+];
+let phrasesOpen = false;
+
+function closePhrases() {
+  const panel = $('chat-phrases');
+  const btn = $('chat-phrases-btn');
+  if (panel) panel.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+  phrasesOpen = false;
+}
+
+function openPhrases() {
+  const panel = $('chat-phrases');
+  if (!panel) return;
+  // 懒建一次：条目不多，点开时才生成 DOM
+  if (!panel.children.length) {
+    for (const text of PHRASES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat-phrase';
+      b.textContent = text;
+      b.addEventListener('click', () => {
+        const input = $('chat-input');
+        // 只填进输入框，不直接发：手滑也不会把嘲讽丢出去
+        if (input) { input.value = text; input.focus(); }
+        closePhrases();
+      });
+      panel.appendChild(b);
+    }
+  }
+  panel.hidden = false;
+  const btn = $('chat-phrases-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  phrasesOpen = true;
+}
+
 // ---------------------------------------------------------------- 掷骰子
 // 服务端开局时随机选先手，结果就在 room.turn：这里只负责把结果演出来，
 // 不新增消息、不新增字段。
@@ -621,6 +671,24 @@ function initChat() {
     if (e.preventDefault) e.preventDefault();
     sendChat();
   });
+  const pbtn = $('chat-phrases-btn');
+  if (pbtn) pbtn.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    if (phrasesOpen) closePhrases(); else openPhrases();
+  });
+  if (document.addEventListener) {
+    document.addEventListener('click', (e) => {
+      if (!phrasesOpen || !e || !e.target) return;
+      const panel = $('chat-phrases');
+      const btn = $('chat-phrases-btn');
+      if (panel && panel.contains && panel.contains(e.target)) return;
+      if (btn && btn.contains && btn.contains(e.target)) return;
+      closePhrases();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (phrasesOpen && e.key === 'Escape') { closePhrases(); e.preventDefault(); }
+    });
+  }
   const mute = $('chat-mute');
   if (mute) mute.addEventListener('click', () => setChatMute(!state.chatMute));
   let saved = false;
