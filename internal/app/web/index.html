@@ -238,6 +238,21 @@
   </div>
 </div>
 
+<!-- 首次进入：先起个昵称，确定后才进游戏 -->
+<div class="nickmodal" id="nickmodal" hidden>
+  <form class="nickmodal-card" id="nick-form">
+    <h3>起个代号</h3>
+    <p class="nickmodal-sub">第一次来，先给自己起个昵称，然后开打。</p>
+    <input id="nick-input" maxlength="12" placeholder="2～12 个字，中英文都行"
+           autocomplete="off" aria-label="昵称">
+    <p class="msg err" id="nick-modal-msg" hidden></p>
+    <div class="row nickmodal-actions">
+      <button id="nick-random" class="ghost" type="button">随机昵称</button>
+      <button id="nick-ok" class="primary" type="submit">确定</button>
+    </div>
+  </form>
+</div>
+
 <!-- 开局掷骰子：结果直接取 room.turn，不新增消息 -->
 <div class="dice" id="dice" hidden>
   <div class="dice-card">

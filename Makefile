@@ -107,6 +107,7 @@ ui-test: ## 前端渲染冒烟测试（需要 node）
 	@node tools/ink_domtest.js internal/app/web/app.js
 	@node tools/offline_domtest.js internal/app/web/app.js
 	@node tools/chat_domtest.js internal/app/web/app.js
+	@node tools/nick_domtest.js internal/app/web/app.js
 
 docker: ## 本地构建容器镜像（需要 docker）
 	docker build -t $(APP):$(VERSION) --build-arg VERSION=v$(VERSION) .

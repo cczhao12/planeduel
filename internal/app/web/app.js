@@ -55,6 +55,93 @@ function setMsg(node, text, kind) {
   node.className = 'msg' + (kind ? ' ' + kind : '');
 }
 
+// ---------------------------------------------------------------- 首次进入：起昵称
+// 五套风格混一个池子：飞行员代号 / 反差萌 / 沙雕自黑 / 意象 / 整句梗。
+// 服务端限制：2～12 字，只允许文字、字母、数字、_、-，所以这里不放空格和 emoji。
+const NICK_POOL = [
+  // A 飞行员代号
+  '王牌企鹅', '酱油飞行员', '迷路轰炸机', '代飞师傅', '机头掠夺者',
+  '飞行菜鸟', '夜航老司机', '航线迷路王', '螺旋桨骑士', '云端快递员',
+  // B 反差萌
+  '暴躁奶糖', '凶残汤圆', '社恐炮弹', '摆烂王牌', '傲娇油条',
+  '温柔轰炸机', '胆小飞行员', '粘人小飞机', '害羞的机头', '软萌战斗机',
+  // C 沙雕自黑
+  '咸鱼飞行员', '秃头机长', '一架就坠', '只会平A', '人机混合体',
+  '坠机艺术家', '油钱都没了', '飞机是借的', '落地成盒', '全程靠蒙',
+  // D 意象流
+  '云朵机场', '月亮航线', '星星停机坪', '风的航班', '晚霞驾驶舱',
+  '云端邮局', '清晨机库', '银河跑道', '蓝色塔台', '漂流机翼',
+  // E 整句梗
+  '决战到天明', '别打了我投', '机头保不住', '给阿姨倒咖啡', '搞快点搞快点',
+  '王牌申请出战', '让我想一想', '你有点东西', '就这就这', '求你别打我',
+];
+
+function randomNick() {
+  const cur = (($('nick-input') || {}).value || '').trim();
+  for (let i = 0; i < 40; i++) {
+    const n = NICK_POOL[Math.floor(Math.random() * NICK_POOL.length)];
+    if (n !== cur) return n;
+  }
+  return NICK_POOL[0];
+}
+
+function showNickModal() {
+  const box = $('nickmodal');
+  if (!box) return;
+  box.hidden = false;
+  const msg = $('nick-modal-msg');
+  if (msg) { msg.textContent = ''; msg.hidden = true; }
+  const input = $('nick-input');
+  if (input) { input.value = ''; if (input.focus) input.focus(); }
+}
+
+function hideNickModal() {
+  const box = $('nickmodal');
+  if (box) box.hidden = true;
+}
+
+async function submitNick() {
+  const input = $('nick-input');
+  const nick = ((input && input.value) || '').trim();
+  const msg = $('nick-modal-msg');
+  if (nick.length < 2 || nick.length > 12) {
+    if (msg) { msg.textContent = '昵称要 2～12 个字'; msg.hidden = false; }
+    return;
+  }
+  const btn = $('nick-ok');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await call('session', { method: 'POST', body: JSON.stringify({ nick }) });
+    state.nick = r.nick;
+    if (r.token) setSID(r.token);
+    const shown = $('nick');
+    if (shown) shown.value = r.nick;
+    setMsg($('nick-msg'), `你好，${r.nick}`, 'ok');
+    hideNickModal();
+    connectWS();
+    renderPlayers();
+  } catch (e) {
+    if (msg) { msg.textContent = (e && e.message) || '这个昵称用不了，换一个'; msg.hidden = false; }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function initNickModal() {
+  const form = $('nick-form');
+  if (form) form.addEventListener('submit', (e) => {
+    if (e.preventDefault) e.preventDefault();
+    submitNick();
+  });
+  const rnd = $('nick-random');
+  if (rnd) rnd.addEventListener('click', () => {
+    const input = $('nick-input');
+    if (input) { input.value = randomNick(); if (input.focus) input.focus(); }
+    const msg = $('nick-modal-msg');
+    if (msg) { msg.textContent = ''; msg.hidden = true; }
+  });
+}
+
 // ---------------------------------------------------------------- WebSocket
 let ws = null;
 let heartbeat = null;
@@ -1275,17 +1362,8 @@ async function loadSession() {
       setMsg($('nick-msg'), s.channel === 'gateway' ? '已按飞牛账号自动登录' : `你好，${s.nick}`, 'ok');
       connectWS();
     } else if (s.channel !== 'gateway') {
-      // 外网访问：自动分配「打飞机xxxx」昵称，可随时改名
-      try {
-        const g = await call('session', { method: 'POST', body: JSON.stringify({ nick: '' }) });
-        state.nick = g.nick;
-        $('nick').value = g.nick;
-        if (g.token) setSID(g.token);
-        setMsg($('nick-msg'), `已自动分配昵称「${g.nick}」，可点「改名」修改`, 'ok');
-        connectWS();
-      } catch (e) {
-        setMsg($('nick-msg'), '自动分配昵称失败，请手动输入', 'err');
-      }
+      // 首次来的游客：先弹窗起昵称，确定后才进游戏（不再自动分配「打飞机xxxx」）
+      showNickModal();
     } else {
       setSID('');
     }
@@ -2120,6 +2198,7 @@ buildBoard($('board-mine'), false);
 buildBoard($('board-enemy'), true);
 inkInit();
 inkBind();
+initNickModal();
 initChat();
 render();
 initSegs();
