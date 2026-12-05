@@ -118,7 +118,7 @@ async function submitNick() {
     if (shown) shown.value = r.nick;
     setMsg($('nick-msg'), `你好，${r.nick}`, 'ok');
     hideNickModal();
-    connectWS();
+    connectTransport();
     renderPlayers();
   } catch (e) {
     if (msg) { msg.textContent = (e && e.message) || '这个昵称用不了，换一个'; msg.hidden = false; }
@@ -168,6 +168,15 @@ function setConn(text, on) {
 }
 
 function send(obj) {
+  if (transport === 'poll') {
+    if (!pollAlive) {
+      $('log').textContent = '连接已断开，正在重连…（稍等一秒再点）';
+      return false;
+    }
+    // 长轮询模式：上行原样 POST 原来的 WS 帧，服务端走同一个分发入口
+    call('wsmsg', { method: 'POST', body: JSON.stringify(obj) }).catch(() => {});
+    return true;
+  }
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify(obj));
     return true;
@@ -185,10 +194,120 @@ let roomGuardTimer = null;   // 重连后等房间状态的兜底计时
 let lastWakeAt = 0;          // 前后台事件会连着来，避免重复探测
 let offlineTimer = null;     // 断线遮罩的延迟显示（先给自动重连一点机会）
 let everConnected = false;   // 首屏还没连上时不要弹遮罩
+
+// 传输通道：ws（局域网/直连，默认）| poll（飞牛 dav 等不支持 WS 的入口）
+// 探测到 WS 被拦时自动降级并记在 localStorage，以后直接走长轮询。
+let transport = 'ws';
+let pollGen = 0;       // 长轮询代际：换通道/重连时让旧循环退出
+let pollAlive = false; // 长轮询循环是否在跑
 const RECONNECT_WAIT = 2;    // 秒，断线后多久重试
 const ROOM_GUARD_MS = 4000;  // 重连后这么久还没收到房间状态，就当这局已经没了
 
 function wsAlive() { return !!ws && ws.readyState === 1; }
+function transportAlive() { return transport === 'poll' ? pollAlive : wsAlive(); }
+
+function initTransport() {
+  // 手动切换入口：?transport=ws / ?transport=poll（换网络环境后自救用）
+  const q = (location.search || '').match(/[?&]transport=(ws|poll)(?:&|$)/);
+  if (q) {
+    transport = q[1];
+    try { localStorage.setItem('pd_transport', transport); } catch (e) { /* 忽略 */ }
+    return;
+  }
+  try {
+    if (localStorage.getItem('pd_transport') === 'poll') transport = 'poll';
+  } catch (e) { /* 隐身模式：用默认 WS */ }
+}
+
+// connectTransport 是所有"要连上"的入口：按当前通道分发
+function connectTransport(force) {
+  if (transport === 'poll') { connectPoll(); return; }
+  connectWS(force);
+}
+
+// 连接就绪后的公共善后（WS 与长轮询共用）
+function onTransportOpen() {
+  reconnectAttempt = 0;
+  everConnected = true;
+  lastPongAt = Date.now();
+  stopReconnect();
+  hideOffline();
+  const btn = $('reconnect');
+  if (btn) btn.hidden = true;
+  setConn('已连接', true);
+  send({ t: 'players' });
+  watchRoomAfterReconnect();
+}
+
+// closeTransport 掐掉当前通道（含让长轮询循环退出）
+function closeTransport() {
+  pollGen += 1;
+  pollAlive = false;
+  if (ws) {
+    try { ws.onopen = ws.onmessage = ws.onclose = null; ws.close(); } catch (e) { /* 忽略 */ }
+    ws = null;
+  }
+  clearInterval(heartbeat);
+}
+
+// WS 被中间层拦掉（握手失败 / 3 秒没连上）→ 永久降级到长轮询
+function downgradeToPoll() {
+  if (transport === 'poll') return;
+  transport = 'poll';
+  try { localStorage.setItem('pd_transport', 'poll'); } catch (e) { /* 忽略 */ }
+  stopReconnect();
+  connectPoll();
+}
+
+// connectPoll 启动长轮询：下行 hold 住等事件，上行走 /api/wsmsg
+function connectPoll() {
+  if (!state.nick && !SID) { setConn('未登录，无法连接', false); return; }
+  closeTransport();
+  transport = 'poll';
+  const gen = ++pollGen;
+  pollAlive = true;
+  stopReconnect();
+  setConn('正在连接…', false);
+  pollLoop(gen);
+}
+
+async function pollLoop(gen) {
+  let first = true;
+  while (transport === 'poll' && gen === pollGen) {
+    let r = null;
+    // 20 秒 hold 由服务端控制；客户端 40 秒兜底，防止链路半死不活时永远挂着
+    const ac = new AbortController();
+    const guard = setTimeout(() => ac.abort(), 40000);
+    try {
+      r = await call('poll?wait=20000', { signal: ac.signal });
+    } catch (e) {
+      if (gen !== pollGen) return;
+      pollAlive = false;
+      scheduleReconnect();
+      return;
+    } finally {
+      clearTimeout(guard);
+    }
+    if (gen !== pollGen) return;
+
+    lastPongAt = Date.now(); // 任何一次 poll 返回都说明链路活着
+    if (first) { first = false; onTransportOpen(); }
+
+    if (r && r.closed) {
+      pollAlive = false;
+      state.noReconnect = true;
+      stopReconnect();
+      setConn('已在其他窗口连接', false);
+      showOffline({
+        title: '已在其他窗口连接',
+        sub: '如果这是你刚刷新、或者只想用当前窗口，点下面按钮把这局夺回来',
+        btn: '立即重连',
+      });
+      return;
+    }
+    for (const ev of (r && r.events) || []) handleWS(ev);
+  }
+}
 
 // ---------------------------------------------------------------- 断线遮罩
 // 手机切后台再回来，连接往往已经没了，棋盘还停在那儿，点哪都没反应。
@@ -281,9 +400,9 @@ function scheduleReconnect() {
     // 连续失败两次，可能是服务端重启把会话弄丢了（登录态在内存里）：
     // 先换一张门票再连，别拿着旧 token 无限重试。
     if (reconnectAttempt >= 2) {
-      refreshSessionToken().finally(() => connectWS());
+      refreshSessionToken().finally(() => connectTransport());
     } else {
-      connectWS();
+      connectTransport();
     }
   }, RECONNECT_WAIT * 1000);
 }
@@ -347,19 +466,19 @@ function connectWS(force) {
     return;
   }
   ws = sock;
+  let opened = false;
+  // 通道探测：3 秒还没握手成功，八成是被中间层剥了 Upgrade 头（飞牛 dav 就是这样）
+  const probe = setTimeout(() => {
+    if (ws !== sock || opened) return;
+    try { sock.onclose = null; sock.close(); } catch (e) { /* 忽略 */ }
+    downgradeToPoll();
+  }, 3000);
 
   sock.onopen = () => {
     if (ws !== sock) return;
-    reconnectAttempt = 0;
-    everConnected = true;
-    lastPongAt = Date.now();
-    stopReconnect();
-    hideOffline();
-    const btn = $('reconnect');
-    if (btn) btn.hidden = true;
-    setConn('已连接', true);
-    send({ t: 'players' });
-    watchRoomAfterReconnect();
+    opened = true;
+    clearTimeout(probe);
+    onTransportOpen();
   };
   sock.onmessage = (e) => {
     if (ws !== sock) return;
@@ -369,7 +488,10 @@ function connectWS(force) {
   };
   sock.onclose = () => {
     if (ws !== sock) return; // 旧连接的回调，忽略
+    clearTimeout(probe);
     clearInterval(heartbeat);
+    // 本页从来没连上过就断了 → 判定这个入口不支持 WS，后续改用长轮询
+    if (!opened && !everConnected) { downgradeToPoll(); return; }
     scheduleReconnect();
   };
 
@@ -403,6 +525,7 @@ function watchRoomAfterReconnect() {
 function forceReconnect() {
   if (state.noReconnect) return;
   stopReconnect();
+  if (transport === 'poll') { connectPoll(); return; }
   connectWS(true);
 }
 
@@ -418,12 +541,13 @@ function wakeUp() {
   if (now - lastWakeAt < 1500) return; // 几个事件连着来，只探一次
   lastWakeAt = now;
 
-  if (!wsAlive()) {
+  if (!transportAlive()) {
     reconnectAttempt = 0;
-    connectWS();
+    connectTransport();
     offlineSoon(400); // 400ms 还没连上就糊屏，让玩家知道"在连了"
     return;
   }
+  if (transport === 'poll') return; // 长轮询靠请求本身探活，不用 ping
   // 看着还连着，但可能是"僵尸连接"：发个 ping，1.5 秒没回音就当断了
   const at = now;
   send({ t: 'ping' });
@@ -442,7 +566,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('pageshow', (e) => { if (e && e.persisted) wakeUp(); });
   window.addEventListener('online', () => wakeUp());
-  window.addEventListener('focus', () => { if (!wsAlive()) wakeUp(); });
+  window.addEventListener('focus', () => { if (!transportAlive()) wakeUp(); });
 }
 
 function handleWS(msg) {
@@ -1257,7 +1381,7 @@ $('reconnect').addEventListener('click', () => {
   reconnectAttempt = 0;
   state.noReconnect = false; // 手动夺回后恢复正常自动重连
   stopReconnect();
-  connectWS(true);
+  connectTransport(true);
 });
 
 // 遮罩上的大按钮：点了立刻连，不等倒计时
@@ -1269,7 +1393,7 @@ $('offline-btn').addEventListener('click', () => {
   if (btn) { btn.disabled = true; btn.textContent = '正在连接…'; }
   const tip = $('offline-tip');
   if (tip) tip.textContent = '正在连接…';
-  connectWS(true);
+  connectTransport(true);
 });
 
 $('spec-leave').addEventListener('click', () => send({ t: 'room.leave' }));
@@ -1342,8 +1466,8 @@ $('nick-save').addEventListener('click', async () => {
     if (s.token) setSID(s.token); // 改名后这个标签页用新身份（另一个窗口不受影响）
     setMsg($('nick-msg'), `你好，${s.nick}`, 'ok');
     state.noReconnect = false;
-    if (ws) ws.close();
-    connectWS();
+    closeTransport();
+    connectTransport();
     renderPlayers();
   } catch (e) {
     setMsg($('nick-msg'), e.message, 'err');
@@ -1360,7 +1484,7 @@ async function loadSession() {
       $('nick').value = s.nick;
       if (!SID && s.token) setSID(s.token); // 首次进来把这个标签页的身份钉住
       setMsg($('nick-msg'), s.channel === 'gateway' ? '已按飞牛账号自动登录' : `你好，${s.nick}`, 'ok');
-      connectWS();
+      connectTransport();
     } else if (s.channel !== 'gateway') {
       // 首次来的游客：先弹窗起昵称，确定后才进游戏（不再自动分配「打飞机xxxx」）
       showNickModal();
@@ -2200,6 +2324,7 @@ inkInit();
 inkBind();
 initNickModal();
 initChat();
+initTransport();
 render();
 initSegs();
 loadSession();

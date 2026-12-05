@@ -80,6 +80,11 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /ws", s.hub.HandleWS)
 
+	// 长轮询通道：给不支持 WebSocket 的入口（飞牛 dav 等）用。
+	// 帧格式与 WS 完全一致，handleWS(前端) / h.handle(后端) 一行不改。
+	mux.HandleFunc("GET /api/poll", s.handlePoll)
+	mux.HandleFunc("POST /api/wsmsg", s.handleWSMsg)
+
 	sub, err := fs.Sub(webFS, "web")
 	if err != nil {
 		log.Fatalf("内嵌前端资源缺失: %v", err)
@@ -242,6 +247,45 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		MaxAge: int((180 * 24 * time.Hour).Seconds()),
 	})
 	writeJSON(w, 200, map[string]any{"nick": sess.Nick, "authenticated": true, "token": sess.Token})
+}
+
+// ---------------------------------------------------------------- 长轮询通道
+
+// handlePoll 下行：把该会话排队的帧一次性取走；没有就 hold 最多 25 秒。
+func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
+	tok := sessionTokenFrom(r)
+	sess, ok := s.sessions.Get(tok)
+	if !ok {
+		fail(w, 401, "登录已过期，请刷新页面")
+		return
+	}
+	cl := s.hub.clientFor(tok, sess)
+	frames, closed := cl.waitFrames(r.Context(), pollMaxWait)
+
+	out := make([]json.RawMessage, 0, len(frames))
+	for _, f := range frames {
+		out = append(out, json.RawMessage(f))
+	}
+	writeJSON(w, 200, map[string]any{"events": out, "closed": closed})
+}
+
+// handleWSMsg 上行：body 就是原来 WS 的帧，直接走同一个分发入口。
+func (s *Server) handleWSMsg(w http.ResponseWriter, r *http.Request) {
+	tok := sessionTokenFrom(r)
+	sess, ok := s.sessions.Get(tok)
+	if !ok {
+		fail(w, 401, "登录已过期，请刷新页面")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<10))
+	if err != nil {
+		fail(w, 400, "读取失败")
+		return
+	}
+	cl := s.hub.clientFor(tok, sess)
+	s.hub.touch(cl)
+	s.hub.handle(cl, body)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ---------------------------------------------------------------- 管理（端口开关）

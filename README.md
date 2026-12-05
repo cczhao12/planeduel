@@ -175,6 +175,10 @@ set PD_PUBLIC_PORT_ENABLED=1 && planeduel.exe -data data
 
 昵称规则：离线超过 10 分钟自动释放；正在对局或观战中的昵称不会被回收。
 
+> **不支持 WebSocket 的入口**（飞牛 dav 子域名、部分公司代理）会自动降级为**长轮询**：
+> 下行 `GET /api/poll`（hold 最多 25 秒取帧）、上行 `POST /api/wsmsg`（body 就是原来的 WS 帧）。
+> 局域网/直连仍走原生 WebSocket。想手动切换通道：地址后加 `?transport=ws` 或 `?transport=poll`。
+
 ## 配置
 
 数据目录下的 `config.json`：

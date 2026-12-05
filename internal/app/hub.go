@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	crand "crypto/rand"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,87 @@ type Client struct {
 	// 聊天限频（只在读循环的 goroutine 里读写，不需要加锁）
 	chatWin time.Time
 	chatN   int
+
+	// 长轮询：帧先入队，等 /api/poll 来取（WS 客户端用不到）
+	evMu   sync.Mutex
+	evSeq  uint64
+	evBuf  []evFrame
+	evWake chan struct{}
+	closed bool
+	poll   bool // 这条连接是长轮询（不是 WS）
+}
+
+// ---------------------------------------------------------------- 长轮询队列
+
+const (
+	evBufMax    = 256
+	pollMaxWait = 25 * time.Second
+)
+
+type evFrame struct {
+	seq  uint64
+	data []byte
+}
+
+// push 把一帧放进队列；队列满了就丢最旧的（慢客户端由上层重连兜底）。
+func (c *Client) push(frame []byte) {
+	c.evMu.Lock()
+	if c.closed {
+		c.evMu.Unlock()
+		return
+	}
+	c.evSeq++
+	c.evBuf = append(c.evBuf, evFrame{seq: c.evSeq, data: frame})
+	if len(c.evBuf) > evBufMax {
+		c.evBuf = c.evBuf[len(c.evBuf)-evBufMax:]
+	}
+	c.evMu.Unlock()
+	select {
+	case c.evWake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *Client) take() ([][]byte, bool) {
+	c.evMu.Lock()
+	defer c.evMu.Unlock()
+	if len(c.evBuf) == 0 {
+		return nil, c.closed
+	}
+	out := make([][]byte, len(c.evBuf))
+	for i, f := range c.evBuf {
+		out[i] = f.data
+	}
+	c.evBuf = c.evBuf[:0]
+	return out, c.closed
+}
+
+// waitFrames 取帧；没帧就等到有帧 / 超时 / 请求方断开。
+func (c *Client) waitFrames(ctx context.Context, wait time.Duration) ([][]byte, bool) {
+	if frames, closed := c.take(); len(frames) > 0 || closed {
+		return frames, closed
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-c.evWake:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	frames, closed := c.take()
+	return frames, closed
+}
+
+// closePoll 标记断开并叫醒正在等帧的长轮询。
+func (c *Client) closePoll() {
+	c.evMu.Lock()
+	c.closed = true
+	c.evBuf = nil
+	c.evMu.Unlock()
+	select {
+	case c.evWake <- struct{}{}:
+	default:
+	}
 }
 
 // notifyReplaced 告诉被顶替的连接：同一个身份在别处连上了，别再自动重连。
@@ -151,12 +233,42 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 		send: ws.WriteText, kill: func() { _ = ws.Close() },
 	}
 
+	h.attachClient(cl)
+
+	go func() {
+		defer func() {
+			h.detachClient(cl)
+			ws.Close()
+		}()
+
+		for {
+			_ = ws.SetReadDeadline(time.Now().Add(idleLimit))
+			op, data, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			switch op {
+			case 0x8: // close
+				return
+			case 0x9: // ping
+				_ = ws.write(0xA, data)
+			case 0xA:
+				// pong，忽略
+			case 0x1:
+				h.touch(cl)
+				h.handle(cl, data)
+			}
+		}
+	}()
+}
+
+// attachClient 把一条连接注册进 hub（WS 与长轮询共用）。
+// 同一昵称已经有连接时一律由新连接接管：
+//   - 同 token（刷新 / 关掉再开 / 旧连接僵死没断干净）→ 顶替旧连接并通知它
+//   - 不同 token（两个窗口抢同一昵称）→ 直接关掉旧的
+// 被顶替的一侧收到 replaced 后停止自动重连，只能手动点「立即重连」夺回。
+func (h *Hub) attachClient(cl *Client) {
 	h.mu.Lock()
-	// 同一昵称已经有连接：一律由新连接接管。
-	//   - 同 token（刷新页面 / 关掉再开 / 旧连接僵死没断干净）→ 顶替旧连接并通知它
-	//   - 不同 token（两个窗口抢同一昵称）→ 直接关掉旧的
-	// 这样"刷新后进不去"不会再有 150 秒的空窗，也不会两个窗口无限互踢：
-	// 被顶替的一侧收到 replaced 后停止自动重连，只能手动点「立即重连」夺回。
 	displaced := h.clients[cl.Nick]
 	h.clients[cl.Nick] = cl
 
@@ -182,38 +294,67 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	if resumed != nil {
 		h.sendRoom(resumed, cl)
 	}
+}
 
-	go func() {
-		defer func() {
-			h.mu.Lock()
-			if cur, ok := h.clients[cl.Nick]; ok && cur == cl {
-				delete(h.clients, cl.Nick)
-			}
-			h.markGone(cl)
+// detachClient 断开时清理：只删自己占的那条，不影响已被顶替后的新连接。
+func (h *Hub) detachClient(cl *Client) {
+	h.mu.Lock()
+	if cur, ok := h.clients[cl.Nick]; ok && cur == cl {
+		delete(h.clients, cl.Nick)
+	}
+	h.markGone(cl)
+	h.mu.Unlock()
+	h.broadcastPlayers()
+}
+
+func (h *Hub) touch(cl *Client) {
+	h.mu.Lock()
+	cl.lastSeen = time.Now()
+	h.mu.Unlock()
+}
+
+// clientFor 按 token 找连接，没有就新建一条长轮询连接。
+func (h *Hub) clientFor(tok string, sess *Session) *Client {
+	h.reapStale()
+	h.mu.Lock()
+	for _, c := range h.clients {
+		// 只复用长轮询连接：同 token 的 WS 连接会被下面的 attach 顶掉
+		if c.Token == tok && c.poll {
+			c.lastSeen = time.Now()
 			h.mu.Unlock()
-			h.broadcastPlayers()
-			ws.Close()
-		}()
-
-		for {
-			_ = ws.SetReadDeadline(time.Now().Add(idleLimit))
-			op, data, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			switch op {
-			case 0x8: // close
-				return
-			case 0x9: // ping
-				_ = ws.write(0xA, data)
-			case 0xA:
-				// pong，忽略
-			case 0x1:
-				cl.lastSeen = time.Now()
-				h.handle(cl, data)
-			}
+			return c
 		}
-	}()
+	}
+	h.mu.Unlock()
+
+	cl := &Client{Nick: sess.Nick, Token: tok, lastSeen: time.Now(), evWake: make(chan struct{}, 1), poll: true}
+	cl.send = func(b []byte) error { cl.push(b); return nil }
+	cl.kill = cl.closePoll
+	h.attachClient(cl)
+	return cl
+}
+
+// reapStale 清掉长时间没来轮询的连接：长轮询没有"连接关闭"事件，
+// 玩家关掉页面后必须靠这个把座位标记成掉线，否则对手要一直等到回合超时。
+func (h *Hub) reapStale() {
+	var dead []*Client
+	h.mu.Lock()
+	for nick, c := range h.clients {
+		if time.Since(c.lastSeen) > idleLimit {
+			delete(h.clients, nick)
+			dead = append(dead, c)
+		}
+	}
+	for _, c := range dead {
+		h.markGone(c)
+	}
+	h.mu.Unlock()
+	for _, c := range dead {
+		c.kill()
+	}
+	if len(dead) > 0 {
+		h.broadcastPlayers()
+	}
 }
 
 // ---------------------------------------------------------------- 聊天
