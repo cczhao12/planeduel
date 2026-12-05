@@ -281,7 +281,10 @@ async function pollLoop(gen) {
     const ac = new AbortController();
     const guard = setTimeout(() => ac.abort(), 40000);
     try {
-      r = await call('poll?wait=20000', { signal: ac.signal });
+      // fresh=1 只给每次连接的第一轮：让服务端重新 attach（接管座位 + 重推房间），
+      // 否则刷新后复用旧连接会拿不到 room，页面一直卡在"正在连接"
+      const url = 'poll?wait=20000' + (first ? '&fresh=1' : '');
+      r = await call(url, { signal: ac.signal });
     } catch (e) {
       if (gen !== pollGen) return;
       pollAlive = false;

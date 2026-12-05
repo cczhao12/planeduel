@@ -95,7 +95,7 @@ func TestPollWelcomeAndRESTPing(t *testing.T) {
 // 长轮询客户端和 WS 客户端在同一间房里能互相收到对方动作。
 func TestPollAndWSShareRoom(t *testing.T) {
 	h := newTestHub(t)
-	a := h.clientFor("tok-a", &Session{Nick: "甲"})
+	a := h.clientFor("tok-a", &Session{Nick: "甲"}, false)
 	takeFrames(t, a) // 清掉 welcome/players
 
 	b, _ := join(h, "乙")
@@ -133,7 +133,7 @@ func TestPollTakesOverSameNick(t *testing.T) {
 	old, _ := join(h, "甲")
 	old.Token = "tok-a"
 
-	cl := h.clientFor("tok-a", &Session{Nick: "甲"})
+	cl := h.clientFor("tok-a", &Session{Nick: "甲"}, false)
 	if got := h.clients["甲"]; got != cl {
 		t.Fatal("长轮询应接管同名连接")
 	}
@@ -145,7 +145,7 @@ func TestPollTakesOverSameNick(t *testing.T) {
 // 断开的长轮询：等待中的 poll 立刻返回 closed，让前端停下自动重连。
 func TestPollClosedWakesWaiter(t *testing.T) {
 	h := newTestHub(t)
-	cl := h.clientFor("tok-x", &Session{Nick: "丙"})
+	cl := h.clientFor("tok-x", &Session{Nick: "丙"}, false)
 	takeFrames(t, cl)
 	cl.closePoll()
 	_, closed := cl.waitFrames(t.Context(), pollMaxWait)
@@ -167,7 +167,7 @@ func frameOf(t *testing.T, frames []map[string]any, typ string) map[string]any {
 // 残留的 evWake 信号不能让 poll 立刻返回空轮——必须继续 hold 到超时。
 func TestPollStaleWakeKeepsWaiting(t *testing.T) {
 	h := newTestHub(t)
-	cl := h.clientFor("tok-stale", &Session{Nick: "丁"})
+	cl := h.clientFor("tok-stale", &Session{Nick: "丁"}, false)
 	takeFrames(t, cl) // 清空队列（push 留下的信号正是要复现的"残留"）
 
 	start := time.Now()
@@ -179,5 +179,33 @@ func TestPollStaleWakeKeepsWaiting(t *testing.T) {
 	}
 	if elapsed < 250*time.Millisecond {
 		t.Fatalf("残留信号导致空轮立即返回：%v", elapsed)
+	}
+}
+
+// 刷新后第一次 poll（fresh=1）必须拿到 welcome + room，直接回到当前对局。
+func TestPollFreshReattachPushesRoom(t *testing.T) {
+	h := newTestHub(t)
+	a := h.clientFor("tok-a", &Session{Nick: "甲"}, false)
+	takeFrames(t, a)
+
+	b, _ := join(h, "乙")
+	doSend(h, a, map[string]any{"t": "room.create"})
+	created := takeFrames(t, a)
+	v := asRoom(t, map[string]any{"room": frameOf(t, created, "room")["room"]})
+	doSend(h, b, map[string]any{"t": "room.join", "code": v.Code})
+	beginPlaying(t, h, a, b)
+	takeFrames(t, a)
+
+	// 模拟浏览器刷新：同一个 token，新连接 + fresh
+	a2 := h.clientFor("tok-a", &Session{Nick: "甲"}, true)
+	if a2 == a {
+		t.Fatal("fresh 应新建连接，而不是复用旧的")
+	}
+	frames := takeFrames(t, a2)
+	if !hasFrame(frames, "welcome") {
+		t.Fatalf("应重推 welcome，实际 %+v", frames)
+	}
+	if frameOf(t, frames, "room") == nil {
+		t.Fatalf("应重推 room（刷新后能直接回到对局），实际 %+v", frames)
 	}
 }

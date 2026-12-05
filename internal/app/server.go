@@ -259,7 +259,9 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "登录已过期，请刷新页面")
 		return
 	}
-	cl := s.hub.clientFor(tok, sess)
+	// fresh=1：新开页面/刷新后的第一次 poll，必须重新 attach 才能接管座位并重推房间
+	fresh := r.URL.Query().Get("fresh") == "1"
+	cl := s.hub.clientFor(tok, sess, fresh)
 	frames, closed := cl.waitFrames(r.Context(), pollMaxWait)
 
 	out := make([]json.RawMessage, 0, len(frames))
@@ -282,7 +284,7 @@ func (s *Server) handleWSMsg(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "读取失败")
 		return
 	}
-	cl := s.hub.clientFor(tok, sess)
+	cl := s.hub.clientFor(tok, sess, false)
 	s.hub.touch(cl)
 	s.hub.handle(cl, body)
 	w.WriteHeader(http.StatusNoContent)

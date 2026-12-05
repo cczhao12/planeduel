@@ -327,18 +327,24 @@ func (h *Hub) touch(cl *Client) {
 }
 
 // clientFor 按 token 找连接，没有就新建一条长轮询连接。
-func (h *Hub) clientFor(tok string, sess *Session) *Client {
+//
+// fresh=true 表示"新开页面/刚刷新"的第一次 poll：不复用旧连接，直接新建并 attach。
+// 这一步很关键——复用旧连接的话不会重新 bind 座位，也不会重推 welcome/room，
+// 刷新后页面就只能干等（旧连接还占着房间），表现为"一直显示正在连接"。
+func (h *Hub) clientFor(tok string, sess *Session, fresh bool) *Client {
 	h.reapStale()
-	h.mu.Lock()
-	for _, c := range h.clients {
-		// 只复用长轮询连接：同 token 的 WS 连接会被下面的 attach 顶掉
-		if c.Token == tok && c.poll {
-			c.lastSeen = time.Now()
-			h.mu.Unlock()
-			return c
+	if !fresh {
+		h.mu.Lock()
+		for _, c := range h.clients {
+			// 只复用长轮询连接：同 token 的 WS 连接会被下面的 attach 顶掉
+			if c.Token == tok && c.poll {
+				c.lastSeen = time.Now()
+				h.mu.Unlock()
+				return c
+			}
 		}
+		h.mu.Unlock()
 	}
-	h.mu.Unlock()
 
 	cl := &Client{Nick: sess.Nick, Token: tok, lastSeen: time.Now(), evWake: make(chan struct{}, 1), poll: true}
 	cl.send = func(b []byte) error { cl.push(b); return nil }
