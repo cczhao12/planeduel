@@ -226,6 +226,10 @@ runCase('开局掷骰子：布阵阶段不演，进入对局时显示先手', ()
   eq($('dice-winner').textContent, '阿伟 先手', '应显示先手是谁');
   run("handleWS({t:'room.left'});");
   eq($('dice').hidden, true, '离房应收起');
+
+  // 刷新：首帧直接是 playing（没有经过 placing），不该重播骰子
+  run("hideDice(); state.room=null; handleWS({t:'room', room:{id:'d2',me:0,names:['楠哥','阿伟'],state:'playing',turn:0,my_dice:3,opp_dice:2}});");
+  eq($('dice').hidden, true, '刷新后首帧就是对局，不该重播骰子');
 });
 
 runCase('常用语：11 条，按对局节奏排列', () => {

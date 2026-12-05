@@ -608,8 +608,12 @@ function handleWS(msg) {
       $('invite-modal').hidden = true;
       if (msg.room && msg.room.state === 'placing') adoptPlacing(msg.room);
       render();
-      // 从布阵进入对局的那一帧演一次骰子；刷新/重连直接看到对局时不演
-      if (msg.room && msg.room.state === 'playing' && was !== 'playing') playDice(msg.room.turn, msg.room.my_dice || 0, msg.room.opp_dice || 0);
+      // 只有「布阵 → 对局」这一帧演骰子。
+      // 刷新/重连时首帧直接就是 playing（was 为空或已是 playing），必须跳过，
+      // 否则每次刷新都会重播一遍。
+      if (msg.room && msg.room.state === 'playing' && was === 'placing') {
+        playDice(msg.room.turn, msg.room.my_dice || 0, msg.room.opp_dice || 0);
+      }
       break;
     }
     case 'spectate':
