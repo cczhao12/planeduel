@@ -20,7 +20,9 @@ func newTestServer(t *testing.T) *Server {
 		t.Fatalf("加载配置失败: %v", err)
 	}
 	sessions := NewSessionStore(24 * time.Hour)
-	return NewServer(cfg, sessions, NewSoloStore(1), NewHub(sessions, 1), &PortManager{}, "")
+	hub := NewHub(sessions, 1)
+	t.Cleanup(hub.Close)
+	return NewServer(cfg, sessions, NewSoloStore(1), hub, &PortManager{}, "")
 }
 
 // 端口通道（对外）必须彻底拿不到管理能力，即使知道管理口令也不行。

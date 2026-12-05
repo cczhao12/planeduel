@@ -209,3 +209,23 @@ func TestPollFreshReattachPushesRoom(t *testing.T) {
 		t.Fatalf("应重推 room（刷新后能直接回到对局），实际 %+v", frames)
 	}
 }
+
+// 静默超过 idleLimit 的长轮询连接必须被清扫（不能只靠"别人的请求"触发）。
+func TestReapStaleRemovesSilentPoll(t *testing.T) {
+	h := newTestHub(t)
+	cl := h.clientFor("tok-reap", &Session{Nick: "戊"}, false)
+	takeFrames(t, cl)
+
+	h.mu.Lock()
+	cl.lastSeen = time.Now().Add(-2 * idleLimit)
+	h.mu.Unlock()
+
+	h.reapStale()
+
+	h.mu.Lock()
+	_, still := h.clients["戊"]
+	h.mu.Unlock()
+	if still {
+		t.Fatal("静默超过 idleLimit 的长轮询连接应被回收")
+	}
+}

@@ -191,6 +191,9 @@ type Hub struct {
 	store   *SessionStore
 	rng     *rand.Rand
 	diceFn  func() (int, int) // 掷骰子：返回 0/1 号位的点数；默认随机，单测可固定
+
+	reapDone chan struct{} // 关闭后停掉清扫协程（单测用）
+	reapOnce sync.Once
 }
 
 // randomDice 用 crypto/rand 掷两颗骰子（1~6），点数大的先手；平局重掷。
@@ -211,14 +214,39 @@ func randomDice() (int, int) {
 }
 
 func NewHub(store *SessionStore, seed int64) *Hub {
-	return &Hub{
-		clients: map[string]*Client{},
-		rooms:   map[string]*Room{},
-		invites: map[string]*invite{},
-		store:   store,
-		rng:     rand.New(rand.NewSource(seed)),
-		diceFn:  randomDice,
+	h := &Hub{
+		clients:  map[string]*Client{},
+		rooms:    map[string]*Room{},
+		invites:  map[string]*invite{},
+		store:    store,
+		rng:      rand.New(rand.NewSource(seed)),
+		diceFn:   randomDice,
+		reapDone: make(chan struct{}),
 	}
+	go h.reapLoop()
+	return h
+}
+
+// reapLoop 定期清扫静默连接。
+// 长轮询客户端没有"连接关闭"事件，光靠请求触发的 reapStale 不够——
+// 如果房间里其他人用的是 WS，就没人会走 clientFor，静默的 poll 客户端会一直留在在线列表里。
+// WS 客户端有读超时兜底，这里主要补长轮询这一路。
+func (h *Hub) reapLoop() {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-h.reapDone:
+			return
+		case <-t.C:
+			h.reapStale()
+		}
+	}
+}
+
+// Close 停掉清扫协程（单测用；进程退出时无所谓）。
+func (h *Hub) Close() {
+	h.reapOnce.Do(func() { close(h.reapDone) })
 }
 
 // ---------------------------------------------------------------- 连接

@@ -53,6 +53,7 @@ func (c *capture) countOf(t string) int {
 func newTestHub(t *testing.T) *Hub {
 	t.Helper()
 	h := NewHub(NewSessionStore(time.Hour), 1)
+	t.Cleanup(h.Close) // 停掉定时清扫协程
 	h.diceFn = func() (int, int) { return 6, 1 } // 老用例默认甲先手；测随机性的用例自己改回来
 	return h
 }
