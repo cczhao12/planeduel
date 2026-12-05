@@ -208,6 +208,13 @@ const ROOM_GUARD_MS = 4000;  // 重连后这么久还没收到房间状态，就
 function wsAlive() { return !!ws && ws.readyState === 1; }
 function transportAlive() { return transport === 'poll' ? pollAlive : wsAlive(); }
 
+// 页面在后台时不要维持"在线"：停心跳、停轮询、停重连。
+// 服务端只认 lastSeen，静默超过 idleLimit（150s）就会回收这条连接并从在线列表消失；
+// 回到前台 wakeUp() 会重新连上（fresh=1 重推房间，座位还在就能直接回对局）。
+function pageHidden() {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
 function initTransport() {
   // 手动切换入口：?transport=ws / ?transport=poll（换网络环境后自救用）
   const q = (location.search || '').match(/[?&]transport=(ws|poll)(?:&|$)/);
@@ -276,6 +283,13 @@ function connectPoll() {
 async function pollLoop(gen) {
   let first = true;
   while (transport === 'poll' && gen === pollGen) {
+    // 切到后台就停下来：每轮 poll 都会刷新 lastSeen，后台继续轮询 = 永远显示在线。
+    // 回到前台后循环继续（若期间被服务端回收，下一轮会自动新建连接并重推房间）。
+    while (pageHidden() && gen === pollGen && transport === 'poll') {
+      await new Promise((res) => { setTimeout(res, 2000); });
+    }
+    if (gen !== pollGen) return;
+
     let r = null;
     // 20 秒 hold 由服务端控制；客户端 40 秒兜底，防止链路半死不活时永远挂着
     const ac = new AbortController();
@@ -402,6 +416,8 @@ function scheduleReconnect() {
 
   reconnectTimer = setTimeout(() => {
     stopReconnect();
+    // 后台不重连：否则每 2 秒新建一条连接，反而把自己一直"刷"成在线
+    if (pageHidden()) { setConn('已转入后台', false); return; }
     // 连续失败两次，可能是服务端重启把会话弄丢了（登录态在内存里）：
     // 先换一张门票再连，别拿着旧 token 无限重试。
     if (reconnectAttempt >= 2) {
@@ -502,6 +518,7 @@ function connectWS(force) {
 
   clearInterval(heartbeat);
   heartbeat = setInterval(() => {
+    if (pageHidden()) return; // 后台静默：不发心跳，让服务端把这条连接自然回收
     if (!wsAlive()) return;
     // 60 秒一个 pong 都没收到：连接已经死了（锁屏/切网/后台被掐），主动换一条
     if (lastPongAt && Date.now() - lastPongAt > 60000) {
@@ -565,7 +582,9 @@ function wakeUp() {
 // 页面回到前台 / 网络恢复 / 从往返缓存恢复：都立刻检查一次连接
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') wakeUp();
+    if (document.visibilityState === 'visible') { wakeUp(); return; }
+    // 刚切后台：停掉倒计时/遮罩提示，回到前台由 wakeUp 接管
+    if (reconnectTimer) { stopReconnect(); setConn('已转入后台', false); }
   });
 }
 if (typeof window !== 'undefined' && window.addEventListener) {
