@@ -102,19 +102,32 @@ func (c *Client) take() ([][]byte, bool) {
 }
 
 // waitFrames 取帧；没帧就等到有帧 / 超时 / 请求方断开。
+//
+// 注意：evWake 是"可能有帧"的信号，不是"一定有帧"。上一次 poll 取完帧后可能
+// 还残留一个信号（比如 reapStale → broadcastPlayers 推给别人时顺手发给了自己），
+// 被它唤醒后 take 为空必须继续等，否则会给客户端返回一个立即的空轮，
+// 白白多耗一次请求（复验时表现为偶发的快速空响应）。
 func (c *Client) waitFrames(ctx context.Context, wait time.Duration) ([][]byte, bool) {
 	if frames, closed := c.take(); len(frames) > 0 || closed {
 		return frames, closed
 	}
 	t := time.NewTimer(wait)
 	defer t.Stop()
-	select {
-	case <-c.evWake:
-	case <-t.C:
-	case <-ctx.Done():
+	for {
+		select {
+		case <-c.evWake:
+			if frames, closed := c.take(); len(frames) > 0 || closed {
+				return frames, closed
+			}
+			// 残留信号，什么都不做，回到 select 继续等
+		case <-t.C:
+			frames, closed := c.take()
+			return frames, closed
+		case <-ctx.Done():
+			frames, closed := c.take()
+			return frames, closed
+		}
 	}
-	frames, closed := c.take()
-	return frames, closed
 }
 
 // closePoll 标记断开并叫醒正在等帧的长轮询。

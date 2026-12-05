@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pollHTTP 走一遍 GET /api/poll，返回解析后的帧。
@@ -161,4 +162,22 @@ func frameOf(t *testing.T, frames []map[string]any, typ string) map[string]any {
 		}
 	}
 	return nil
+}
+
+// 残留的 evWake 信号不能让 poll 立刻返回空轮——必须继续 hold 到超时。
+func TestPollStaleWakeKeepsWaiting(t *testing.T) {
+	h := newTestHub(t)
+	cl := h.clientFor("tok-stale", &Session{Nick: "丁"})
+	takeFrames(t, cl) // 清空队列（push 留下的信号正是要复现的"残留"）
+
+	start := time.Now()
+	frames, closed := cl.waitFrames(t.Context(), 300*time.Millisecond)
+	elapsed := time.Since(start)
+
+	if len(frames) != 0 || closed {
+		t.Fatalf("不该有帧/关闭：frames=%d closed=%v", len(frames), closed)
+	}
+	if elapsed < 250*time.Millisecond {
+		t.Fatalf("残留信号导致空轮立即返回：%v", elapsed)
+	}
 }
