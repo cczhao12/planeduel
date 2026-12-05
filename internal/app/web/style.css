@@ -315,6 +315,7 @@ button.wide { width: 100%; }
 .ink-hint.on { color: var(--brand-ink); font-weight: 700; }
 
 .board {
+  position: relative; /* 炮击特效用绝对定位覆盖在格子上，不占 grid 位 */
   display: grid;
   grid-template-columns: calc(var(--cell) * 0.62) repeat(10, var(--cell));
   grid-template-rows: calc(var(--cell) * 0.56) repeat(10, var(--cell));
@@ -325,6 +326,22 @@ button.wide { width: 100%; }
   touch-action: manipulation;
   transition: box-shadow .2s;
 }
+/* 开炮的即时反馈：点下去立刻在格子上炸一下，不等服务端（结果晚 ~85ms 才到） */
+.shot-fx {
+  position: absolute; pointer-events: none; z-index: 3;
+  border-radius: 4px;
+  background: radial-gradient(circle,
+    rgba(255, 255, 255, .95) 0%,
+    rgba(242, 84, 45, .58) 42%,
+    rgba(242, 84, 45, 0) 72%);
+  animation: shotFx .55s ease-out forwards;
+}
+@keyframes shotFx {
+  0%   { transform: scale(.35); opacity: 1; }
+  55%  { transform: scale(1.15); opacity: .95; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
 /* 轮到我出手：边框常亮橙红 + 更快的呼吸光圈。
    注意：不要再给 prefers-reduced-motion 写 animation:none —— 电脑上开了系统的
    "减少动画"就会只显示静态红光，看起来等于"不闪"。这是回合提示，必须闪。 */

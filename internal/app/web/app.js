@@ -173,8 +173,10 @@ function send(obj) {
       $('log').textContent = '连接已断开，正在重连…（稍等一秒再点）';
       return false;
     }
-    // 长轮询模式：上行原样 POST 原来的 WS 帧，服务端走同一个分发入口
-    call('wsmsg', { method: 'POST', body: JSON.stringify(obj) }).catch(() => {});
+    // 长轮询模式：上行原样 POST 原来的 WS 帧。
+    // 不 await —— 协议里上行本来就不返回结果（结果从 poll 拿），
+    // 等响应只是白白多耗一个 RTT。keepalive 让关页面/切后台时也能发出去。
+    call('wsmsg', { method: 'POST', body: JSON.stringify(obj), keepalive: true }).catch(() => {});
     return true;
   }
   if (ws && ws.readyState === 1) {
@@ -1291,6 +1293,32 @@ function renderPlayers() {
   }
 }
 // ---------------------------------------------------------------- 交互
+let shotLockUntil = 0;
+
+// optimisticShot 在敌情图上立刻炸一下：不等服务端回帧，点哪儿哪儿响。
+// 用独立绝对定位的元素，不受棋盘重绘影响（服务端结果到达时棋盘会重画）。
+function optimisticShot(cell) {
+  const board = $('board-enemy');
+  if (!board) return;
+  let target = null;
+  for (const n of board.children) {
+    if (n.dataset && n.dataset.cell === cell) { target = n; break; }
+  }
+  if (!target) return;
+
+  const fx = document.createElement('div');
+  fx.className = 'shot-fx';
+  fx.style.left = target.offsetLeft + 'px';
+  fx.style.top = target.offsetTop + 'px';
+  fx.style.width = target.offsetWidth + 'px';
+  fx.style.height = target.offsetHeight + 'px';
+  board.appendChild(fx);
+  setTimeout(() => { if (fx.remove) fx.remove(); }, 600);
+
+  // 手机上补一下轻震，手上有确认感（不支持就静默跳过）
+  try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) { /* 忽略 */ }
+}
+
 function fire(cell) {
   if (state.room) {
     const r = state.room;
@@ -1302,7 +1330,11 @@ function fire(cell) {
       $('log').textContent = `还没轮到你 —— 现在轮到 ${r.names[r.turn] || '对手'}`;
       return;
     }
-    send({ t: 'shot', cell });
+    // 上行是"发完即走"，本地先锁 400ms 防连点，再立刻播一下炮击反馈
+    if (Date.now() < shotLockUntil) return;
+    if (!send({ t: 'shot', cell })) return;
+    shotLockUntil = Date.now() + 400;
+    optimisticShot(cell);
     return;
   }
   if (!state.solo) {
