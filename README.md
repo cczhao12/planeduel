@@ -179,6 +179,7 @@ set PD_PUBLIC_PORT_ENABLED=1 && planeduel.exe -data data
 > **不支持 WebSocket 的入口**（飞牛 dav 子域名、部分公司代理）会自动降级为**长轮询**：
 > 下行 `GET /api/poll`（hold 最多 25 秒取帧）、上行 `POST /api/wsmsg`（body 就是原来的 WS 帧）。
 > 局域网/直连仍走原生 WebSocket。想手动切换通道：地址后加 `?transport=ws` 或 `?transport=poll`。
+> dav 通道的部署与运维（反代层已切换为 fnsite/Caddy，含 localhost 怪癖与健康检查）见 [docs/dav-channel.md](docs/dav-channel.md)。
 
 ## 配置
 
@@ -225,6 +226,7 @@ internal/app/       房间、会话、WebSocket、端口管理
 internal/app/web/   前端（原生 HTML/CSS/JS，随二进制内嵌）
 dist/pkg/           fnOS 打包源（manifest、生命周期脚本、图标）
 deploy/             容器 compose / entrypoint / 部署说明
+docs/               dav 通道部署与运维（fnsite 版）
 ```
 
 ## 许可
